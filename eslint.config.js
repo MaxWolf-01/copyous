@@ -141,6 +141,15 @@ export default [
 		},
 	},
 	{
+		// Plain JavaScript run by gjs, without the types of what it imports; its operations run one after another
+		files: ['tests/**/*.js'],
+		...ts.configs.disableTypeChecked,
+		rules: {
+			...ts.configs.disableTypeChecked.rules,
+			'no-await-in-loop': 'off',
+		},
+	},
+	{
 		ignores: ['src/thirdparty/*'],
 	},
 ];

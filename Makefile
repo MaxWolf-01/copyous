@@ -67,7 +67,8 @@ lint-fix:
 	pnpm exec eslint src tests --ext .ts --fix
 	pnpm exec prettier src tests resources/css --write
 
-test:
+# tests/history.test.ts reads the compiled database module in dist/
+test: $(TSC)
 	pnpm exec tsc -p tests
 	pnpm exec tsx --test tests/*.test.ts tests/properties/*.test.ts
 

@@ -1,0 +1,124 @@
+[
+	{
+		"insert": {
+			"type": "Text",
+			"content": "hello world"
+		}
+	},
+	{
+		"insert": {
+			"type": "Text",
+			"content": "C:\\Users\\max\\file.txt"
+		}
+	},
+	{
+		"insert": {
+			"type": "Text",
+			"content": "\\\\server\\share and four \\\\\\\\ in a row"
+		}
+	},
+	{
+		"insert": {
+			"type": "Text",
+			"content": "it's 'quoted' ''twice'' and \"double\""
+		}
+	},
+	{
+		"insert": {
+			"type": "Code",
+			"content": "printf '\\033[2J\\033[H'\nre.compile(r\"\\d+\\\\.\\w\")\n",
+			"metadata": {
+				"language": {
+					"id": "bash",
+					"name": "Bash"
+				}
+			}
+		}
+	},
+	{
+		"insert": {
+			"type": "Link",
+			"content": "https://example.com/a?b=c&d=e",
+			"metadata": {
+				"title": "A \"quoted\" title",
+				"description": "back\\slash and\nnewline",
+				"image": null
+			}
+		}
+	},
+	{
+		"insert": {
+			"type": "Link",
+			"content": "https://example.com/plain",
+			"metadata": {
+				"title": "Plain",
+				"description": null,
+				"image": null
+			}
+		}
+	},
+	{
+		"insert": {
+			"type": "Text",
+			"content": "Grüße 🎉 — ünïcödé ∑"
+		}
+	},
+	{
+		"insert": {
+			"type": "Text",
+			"content": "a\n\tb\r\nc  "
+		}
+	},
+	{
+		"insert": {
+			"type": "Image",
+			"content": "file:///home/user/.local/share/copyous@boerdereinar.dev/images/0123456789abcdef.png"
+		}
+	},
+	{
+		"insert": {
+			"type": "Text",
+			"content": "NULL"
+		}
+	},
+	{
+		"insert": {
+			"type": "Character",
+			"content": "\\"
+		}
+	},
+	{
+		"insert": {
+			"type": "Color",
+			"content": "#ff0000"
+		}
+	},
+	{
+		"update": {
+			"content": "hello world",
+			"property": "pinned",
+			"value": true
+		}
+	},
+	{
+		"update": {
+			"content": "C:\\Users\\max\\file.txt",
+			"property": "tag",
+			"value": "red"
+		}
+	},
+	{
+		"update": {
+			"content": "NULL",
+			"property": "title",
+			"value": "notes\\today"
+		}
+	},
+	{
+		"update": {
+			"content": "#ff0000",
+			"property": "title",
+			"value": "it's red"
+		}
+	}
+]
