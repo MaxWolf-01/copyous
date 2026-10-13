@@ -20,7 +20,8 @@ A run warms up first, so the history reaches its length and every cache its work
 shell's memory after every round, after GC_CYCLES forced garbage collections: anon (anonymous memory, resident plus
 swapped) and gpu (what it holds through its DRM file descriptors, less what the driver may purge: Mesa keeps freed
 buffers for reuse, marked purgeable). Its growth is the trend of those readings over the rounds, the slope of a
-least-squares line times the number of rounds, so that one reading that happens high or low does not decide it.
+least-squares line times the number of rounds, so that one reading that happens high or low does not decide it, and
+its standard error says how much the readings' scatter leaves that trend uncertain.
 
 The same workload runs with Copyous disabled: those runs' growth is what the harness reads when there
 is nothing to leak, its noise. A workload passes when every run with Copyous grew anon and gpu by no more than the
@@ -30,7 +31,8 @@ JSON schema (--json, and every file --out writes):
 
     {"build": str, "zip_sha256": str, "commit": str, "backend": str, "settings": str,
      "runs": [{"workload": str, "copyous": bool, "repeat": int, "events": int,
-      "rounds": [{"round": int, "anon": float, "gpu": float}], "growth": {"anon": float, "gpu": float}}],
+      "rounds": [{"round": int, "anon": float, "gpu": float}], "growth": {"anon": float, "gpu": float},
+      "growth_error": {"anon": float, "gpu": float}}],
      "verdicts": {workload: {"noise": {"anon": float, "gpu": float}, "worst": {"anon": float, "gpu": float},
                              "detectable_kib_per_event": {"anon": float, "gpu": float}, "pass": bool}}}
 
@@ -92,7 +94,7 @@ class Args:
     """Short, so the warm-up fills the history and the rounds after it measure no growth that history explains."""
     prefill: int = 100
     """Texts copied before a toggle run, so every enable loads a history."""
-    warmup: int = 3
+    warmup: int = 5
     """Rounds before the first reading."""
     rounds: int = 8
     """Rounds read after the warm-up."""
@@ -211,7 +213,12 @@ class Run:
             self.shell.eval("(System.gc(), 1)")
             time.sleep(GC_PAUSE)
         pid = self.shell.shell.pid
-        return {"anon": memtest.memory(pid)["anon"], "gpu": gpu_held(pid)}
+        # A DRM client's fdinfo can read wrong for a moment, once even below zero
+        gpu = []
+        for _ in range(3):
+            gpu.append(gpu_held(pid))
+            time.sleep(0.2)
+        return {"anon": memtest.memory(pid)["anon"], "gpu": statistics.median(gpu)}
 
     def measure(self) -> list[dict]:
         events = self.args.events[self.workload]
@@ -233,12 +240,16 @@ class Run:
         return rounds
 
 
-def trend(readings: list[float]) -> float:
-    """Growth from the first reading to the last along the least-squares line through them all"""
+def trend(readings: list[float]) -> tuple[float, float]:
+    """Growth from the first reading to the last along the least-squares line through them all, and its standard
+    error: how far the readings scatter about that line allows it to be off"""
     n = len(readings)
     mean_x, mean_y = (n - 1) / 2, statistics.fmean(readings)
-    slope = sum((x - mean_x) * (y - mean_y) for x, y in enumerate(readings)) / sum((x - mean_x) ** 2 for x in range(n))
-    return slope * (n - 1)
+    sxx = sum((x - mean_x) ** 2 for x in range(n))
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in enumerate(readings)) / sxx
+    residuals = [y - (mean_y + slope * (x - mean_x)) for x, y in enumerate(readings)]
+    error = (sum(r**2 for r in residuals) / (n - 2) / sxx) ** 0.5 if n > 2 else 0.0
+    return slope * (n - 1), error * (n - 1)
 
 
 def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
@@ -252,7 +263,8 @@ def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
             print(f"leaktest: run directory kept at {run_dir}", file=sys.stderr)
         else:
             shutil.rmtree(run_dir, ignore_errors=True)
-    growth = {k: round(trend([r[k] for r in rounds]), 1) for k in ("anon", "gpu")}
+    trends = {k: trend([r[k] for r in rounds]) for k in ("anon", "gpu")}
+    growth = {k: round(t, 1) for k, (t, _) in trends.items()}
     return {
         "workload": workload,
         "copyous": copyous,
@@ -260,6 +272,7 @@ def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
         "events": args.events[workload] * args.rounds,
         "rounds": rounds,
         "growth": growth,
+        "growth_error": {k: round(e, 1) for k, (_, e) in trends.items()},
     }
 
 
@@ -314,12 +327,14 @@ def main(args: Args) -> None:
         print(json.dumps(result, indent=1))
     else:
         print(f"build {result['build']}, {args.backend} backend; growth over {args.rounds} rounds after warm-up, MiB\n")
-        print(f"{'workload':<8} {'copyous':<8} {'anon':>16} {'gpu':>16}")
+        print(f"{'workload':<8} {'copyous':<8} {'anon':>24} {'gpu':>24}")
         for workload in args.workloads:
             for copyous in (False, True):
-                grown = [r["growth"] for r in runs if r["workload"] == workload and r["copyous"] == copyous]
-                cells = [" ".join(f"{g[k]:+.1f}" for g in grown) for k in ("anon", "gpu")]
-                print(f"{workload:<8} {'on' if copyous else 'off':<8} {cells[0]:>16} {cells[1]:>16}")
+                both = [r for r in runs if r["workload"] == workload and r["copyous"] == copyous]
+                cells = [
+                    " ".join(f"{r['growth'][k]:+.1f}±{r['growth_error'][k]:.1f}" for r in both) for k in ("anon", "gpu")
+                ]
+                print(f"{workload:<8} {'on' if copyous else 'off':<8} {cells[0]:>24} {cells[1]:>24}")
         print()
         for workload, v in result["verdicts"].items():
             verdict = "ok" if v["pass"] else "LEAK"
