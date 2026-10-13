@@ -17,8 +17,10 @@ Copy workloads open and close the dialog once per round, so the items of new ent
 (--no-open-dialog leaves it closed).
 
 A run warms up first, so the history reaches its length and every cache its working size, and then records the
-shell's memory after every round, after a forced garbage collection: anon (anonymous memory, resident plus swapped)
-and gpu (what it holds through its DRM file descriptors). Its growth is the last round's reading minus the first.
+shell's memory after every round, after GC_CYCLES forced garbage collections: anon (anonymous memory, resident plus
+swapped) and gpu (what it holds through its DRM file descriptors, less what the driver may purge: Mesa keeps freed
+buffers for reuse, marked purgeable). Its growth is the trend of those readings over the rounds, the slope of a
+least-squares line times the number of rounds, so that one reading that happens high or low does not decide it.
 
 The same workload runs with Copyous disabled, the oracle: those runs' growth is what the harness reads when there
 is nothing to leak, its noise. A workload passes when every run with Copyous grew anon and gpu by no more than the
@@ -26,7 +28,7 @@ largest growth of any run without it. Exits 1 when a workload fails.
 
 JSON schema (--json, and every file --out writes):
 
-    {"build": str, "settings": str, "runs": [{"workload": str, "copyous": bool, "repeat": int,
+    {"build": str, "zip_sha256": str, "commit": str, "backend": str, "settings": str, "runs": [{"workload": str, "copyous": bool, "repeat": int,
       "rounds": [{"round": int, "anon": float, "gpu": float}], "growth": {"anon": float, "gpu": float}}],
      "verdicts": {workload: {"noise": {"anon": float, "gpu": float}, "worst": {"anon": float, "gpu": float},
                              "pass": bool}}}
@@ -41,9 +43,11 @@ Examples:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import random
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -118,6 +122,30 @@ def code(rng: random.Random) -> str:
     return "\n".join([f"def f{rng.randrange(10**9)}(x):", *body, "    return y0"])
 
 
+# SpiderMonkey keeps the chunks a collection emptied for a few more collections before it returns them; after fewer,
+# the JS heap alone reads up to 10 MiB apart from one round to the next
+GC_CYCLES = 8
+GC_PAUSE = 0.6
+
+
+def kib(fields: dict[str, str], prefix: str) -> int:
+    return sum(int(v.split()[0]) for k, v in fields.items() if k.startswith(prefix))
+
+
+def gpu_held(pid: int) -> float:
+    """MiB the process holds through its DRM file descriptors, less the purgeable part, once per DRM client"""
+    clients: dict[str, int] = {}
+    for fdinfo in Path(f"/proc/{pid}/fdinfo").iterdir():
+        try:
+            fields = dict(line.split(":", 1) for line in fdinfo.read_text().splitlines() if ":" in line)
+        except OSError:
+            continue
+        if "drm-client-id" not in fields:
+            continue
+        clients[fields["drm-client-id"].strip()] = kib(fields, "drm-total-") - kib(fields, "drm-purgeable-")
+    return round(sum(clients.values()) / 1024, 1)
+
+
 class Run:
     def __init__(self, args: Args, workload: Workload, copyous: bool, run_dir: Path):
         self.args, self.workload, self.copyous, self.run_dir = args, workload, copyous, run_dir
@@ -177,9 +205,11 @@ class Run:
             time.sleep(0.5)
 
     def reading(self) -> dict:
-        self.shell.gc()
-        m = memtest.memory(self.shell.shell.pid)
-        return {"anon": m["anon"], "gpu": m["gpu"]}
+        for _ in range(GC_CYCLES):
+            self.shell.eval("(System.gc(), 1)")
+            time.sleep(GC_PAUSE)
+        pid = self.shell.shell.pid
+        return {"anon": memtest.memory(pid)["anon"], "gpu": gpu_held(pid)}
 
     def go(self) -> list[dict]:
         events = (self.args.events or EVENTS)[self.workload]
@@ -201,6 +231,14 @@ class Run:
         return rounds
 
 
+def trend(readings: list[float]) -> float:
+    """Growth from the first reading to the last along the least-squares line through them all"""
+    n = len(readings)
+    mean_x, mean_y = (n - 1) / 2, statistics.fmean(readings)
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in enumerate(readings)) / sum((x - mean_x) ** 2 for x in range(n))
+    return slope * (n - 1)
+
+
 def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
     run_dir = Path(tempfile.mkdtemp(prefix="copyous-leaktest-", dir="/var/tmp"))
     run = Run(args, workload, copyous, run_dir)
@@ -212,7 +250,7 @@ def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
             print(f"leaktest: run directory kept at {run_dir}", file=sys.stderr)
         else:
             shutil.rmtree(run_dir, ignore_errors=True)
-    growth = {k: round(rounds[-1][k] - rounds[0][k], 1) for k in ("anon", "gpu")}
+    growth = {k: round(trend([r[k] for r in rounds]), 1) for k in ("anon", "gpu")}
     return {"workload": workload, "copyous": copyous, "repeat": repeat, "rounds": rounds, "growth": growth}
 
 
@@ -244,6 +282,9 @@ def main(args: Args) -> None:
                 runs.append(run_one(args, workload, copyous, repeat))
     result = {
         "build": build_name(args.zip),
+        "zip_sha256": hashlib.sha256(args.zip.read_bytes()).hexdigest(),
+        # The checkout the harness ran from, which built the zip only if it is dist/'s
+        "commit": subprocess.run(["git", "-C", str(REPO), "describe", "--always", "--dirty"], capture_output=True, text=True).stdout.strip(),
         "backend": args.backend,
         "settings": SETTINGS.read_text(),
         "runs": runs,
