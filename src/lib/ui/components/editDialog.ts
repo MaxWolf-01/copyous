@@ -16,6 +16,7 @@ import { ItemType } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { ClipboardEntry, CodeMetadata, Language } from '../../database/database.js';
+import { destroyMenu } from '../../misc/menu.js';
 
 /** Entry with proper height for multiline text and event forwarding */
 @registerClass()
@@ -234,7 +235,7 @@ export class LanguageButton extends St.Button {
 
 		this._popupMenu.connectObject('language', (_obj: unknown, l: Language) => (this.language = l), this);
 		// The menu lives in uiGroup, not in this button, and is kept alive by the shell until destroyed
-		this.connect('destroy', () => this._popupMenu.destroy());
+		this.connect('destroy', () => destroyMenu(this._popupMenu));
 	}
 
 	get language() {

@@ -13,6 +13,7 @@ import { ItemType, ItemTypes, Tag, Tags } from '../common/constants.js';
 import { registerClass } from '../common/gjs.js';
 import type { SearchQuery } from '../common/historyList.js';
 import { Icon, loadIcon } from '../common/icons.js';
+import { destroyMenu } from '../misc/menu.js';
 import { TagsItem } from './components/tagsItem.js';
 
 @registerClass()
@@ -240,7 +241,7 @@ export class SearchEntry extends St.Entry {
 		const menuManager = new PopupMenu.PopupMenuManager(this);
 		menuManager.addMenu(this._menu, 0);
 		// The menu lives in uiGroup, not in this entry, and is kept alive by the shell until destroyed
-		this.connect('destroy', () => this._menu.destroy());
+		this.connect('destroy', () => destroyMenu(this._menu));
 
 		this._menu.connect('tag-changed', (_menu: unknown, tag: Tag | null) => {
 			this.tag = tag;
