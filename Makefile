@@ -78,6 +78,10 @@ shexli: $(DIST_ZIP)
 memtest: $(DIST_ZIP)
 	scripts/memtest/memtest.py --zip $<
 
+# Copying and screen locks leave gnome-shell's memory where it was, in a private headless shell (scripts/leaktest/leaktest.py --help)
+leaktest: $(DIST_ZIP)
+	scripts/leaktest/leaktest.py --zip $<
+
 # Open and scroll latency, in a private headless shell (scripts/perftest/perftest.py --help)
 perftest: $(DIST_ZIP)
 	scripts/perftest/perftest.py --zip $<
