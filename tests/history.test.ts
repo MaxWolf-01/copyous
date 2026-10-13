@@ -33,7 +33,18 @@ interface Read {
 
 type Op =
 	| { insert: { type: string; content: string; metadata?: object | null } }
-	| { update: { content: string; property: string; value: unknown } };
+	| { update: { content: string; property: string; value: unknown } }
+	| { deleteOldest: { offset: number; olderThanMinutes?: number } }
+	| { together: Op[] }
+	| { sequence: Op[] }
+	| { wait: number };
+
+interface Result {
+	entries: Read[];
+	errors: string[];
+	inserted: number[];
+	deleted: number[];
+}
 
 // The system's gjs, as gnome-shell runs it: typelibs from elsewhere (a Nix profile, say) break it
 const env = { ...process.env, GI_TYPELIB_PATH: undefined };
@@ -42,7 +53,7 @@ const gda = spawnSync('gjs', ['-c', "imports.gi.versions.Gda = '5.0'; imports.gi
 });
 const skip = gda.status === 0 ? false : 'gjs with libgda 5 and its SQLite provider is not installed';
 
-function run(database: string, ops: Op[]): { entries: Read[]; errors: string[] } {
+function run(database: string, ops: Op[]): Result {
 	const dir = mkdtempSync(join(tmpdir(), 'copyous-history-'));
 	try {
 		const script = join(dir, 'script.json');
@@ -51,7 +62,7 @@ function run(database: string, ops: Op[]): { entries: Read[]; errors: string[] }
 			encoding: 'utf8',
 			env,
 		});
-		return JSON.parse(out) as { entries: Read[]; errors: string[] };
+		return JSON.parse(out) as Result;
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -78,7 +89,7 @@ function written(ops: Op[]): Map<string, Omit<Read, 'id' | 'datetime' | 'conflic
 		if ('insert' in op) {
 			const { type, content, metadata } = op.insert;
 			entries.set(content, { type, content, pinned: false, tag: null, metadata: metadata ?? null, title: '' });
-		} else {
+		} else if ('update' in op) {
 			const entry = entries.get(op.update.content)!;
 			Object.assign(entry, { [op.update.property]: op.update.value });
 		}
@@ -160,4 +171,28 @@ test('any text is stored as it was copied and recognized when copied again', { s
 		),
 		{ numRuns: 4 },
 	);
+});
+
+// The dialog drops the entries deleteOldest() reports; one it deleted without reporting stays in the dialog until the
+// next screen unlock. Each copy is inserted and then trims the history, as ClipboardEntryTracker.insert() does, and
+// the copies come 40 ms apart, so some land while an earlier copy's trim is under way.
+test('trimming the history to its length reports every entry it deleted, while copies go on', { skip }, () => {
+	inScratch((db) => {
+		const copies: Op[] = Array.from({ length: 16 }, (_, i) => ({
+			sequence: [
+				{ wait: i * 40 },
+				{ insert: { type: 'Text', content: `copy ${i}` } },
+				{ deleteOldest: { offset: 5 } },
+			],
+		}));
+		const { entries, errors, inserted, deleted } = run(db, [{ together: copies }, { deleteOldest: { offset: 5 } }]);
+
+		assert.deepEqual(errors, []);
+		assert.equal(entries.length, 5);
+		const kept = new Set(entries.map((e) => e.id));
+		assert.deepEqual(
+			[...new Set(deleted)].sort((a, b) => a - b),
+			inserted.filter((id) => !kept.has(id)).sort((a, b) => a - b),
+		);
+	});
 });

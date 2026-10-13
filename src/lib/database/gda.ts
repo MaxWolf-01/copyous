@@ -57,9 +57,7 @@ const SQL = {
 	selectUnprotected: `SELECT id FROM clipboard WHERE ${UNPROTECTED}`,
 	deleteUnprotected: `DELETE FROM clipboard WHERE ${UNPROTECTED}`,
 	selectBeyondLength: BEYOND_LENGTH,
-	deleteBeyondLength: `DELETE FROM clipboard WHERE id IN (${BEYOND_LENGTH})`,
 	selectOldest: OLDEST,
-	deleteOldest: `DELETE FROM clipboard WHERE id IN (${OLDEST})`,
 } as const;
 
 type Property = Exclude<keyof ClipboardEntry, keyof GObject.Object | 'id'>;
@@ -149,24 +147,21 @@ function bind(params: Gda5.Set | null, values: Values) {
 	}
 }
 
-/** Gda 5 runs statements on a thread of its own; polls for the result of the one with this id */
+/**
+ * Gda 5 runs statements on a thread of its own; polls for the result of the one with this id until it is there or the
+ * database is closed. A result never fetched stays in the connection, and a statement given up on still runs.
+ */
 function fetch_result(
 	connection: Gda5.Connection,
 	id: number,
 	cancellable: Gio.Cancellable,
 ): Promise<[GObject.Object, Gda5.Set | null]> {
 	return new Promise((resolve, reject) => {
-		let polls = 0;
 		const timeoutId = GLib.timeout_add(GLib.PRIORITY_HIGH, 100, () => {
 			try {
 				const [result, lastRow] = connection.async_fetch_result(id);
-				if (result) {
-					resolve([result, lastRow]);
-				} else if (polls++ < 10) {
-					return GLib.SOURCE_CONTINUE;
-				} else {
-					reject(new Error('Timeout'));
-				}
+				if (!result) return GLib.SOURCE_CONTINUE;
+				resolve([result, lastRow]);
 			} catch (error) {
 				reject(error as Error);
 			}
@@ -524,16 +519,16 @@ export class GdaDatabase implements Database {
 
 	public async deleteOldest(offset: number, olderThanMinutes: number): Promise<number[]> {
 		try {
-			const [select, remove, values]: [string, string, Values] =
+			const deleted =
 				olderThanMinutes > 0
-					? [SQL.selectOldest, SQL.deleteOldest, { offset, age: `-${olderThanMinutes} minutes` }]
-					: [SQL.selectBeyondLength, SQL.deleteBeyondLength, { offset }];
+					? ids(await this.select(SQL.selectOldest, { offset, age: `-${olderThanMinutes} minutes` }))
+					: ids(await this.select(SQL.selectBeyondLength, { offset }));
 
-			const deleted = ids(await this.select(select, values));
-			if (deleted.length === 0) return [];
+			// Exactly the rows selected: a statement that selected again would delete what a copy inserted meanwhile
+			// pushed beyond the history length, and its entry would stay in the dialog
+			await Promise.all(deleted.map((id) => this.execute(SQL.delete, { id })));
 
-			const [rows] = await this.execute(remove, values);
-			return rows > 0 ? deleted : [];
+			return deleted;
 		} catch (e) {
 			this.ext.logger.error('Failed to delete oldest entries', e);
 		}
