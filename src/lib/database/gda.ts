@@ -19,8 +19,6 @@ const COPY_OF = `dup.literal IS NULL AND dup.type = '~' || clipboard.type
 	AND substr(dup.content, length(dup.id) + 2) = clipboard.content`;
 const halved = (column: string) => `replace(${column}, char(92) || char(92), char(92))`;
 const BEYOND_LENGTH = `SELECT id FROM clipboard WHERE ${UNPROTECTED} ORDER BY datetime DESC LIMIT -1 OFFSET ##offset::gint`;
-const OLDEST = `SELECT id FROM clipboard WHERE ${UNPROTECTED}
-	AND (id IN (${BEYOND_LENGTH}) OR datetime < DATETIME('now', ##age::string))`;
 
 const SQL = {
 	createVersionTable: `CREATE TABLE IF NOT EXISTS 'clipboard_version' (
@@ -41,14 +39,12 @@ const SQL = {
 		UNIQUE ('type', 'content')
 	)`,
 	addTitle: `ALTER TABLE 'clipboard' ADD COLUMN 'title' text`,
-	// Set on every row stored as it was copied. A row without it was stored by a build before version 3, which
-	// doubles every backslash, maybe after this one ran: such a build sets the version back to 2. A text such a build
-	// edits in a row stored with the column set stays doubled.
+	// Set on every row stored as copied. A build before version 3 doubles every backslash and sets the version back
+	// to 2, so its rows lack it even after this build ran. A text such a build edits in a marked row stays doubled.
 	addLiteral: `ALTER TABLE 'clipboard' ADD COLUMN 'literal' boolean`,
-	// Halving the backslashes of the rows without it, in three steps, since two contents that differ only in how
-	// many backslashes they have would collide halfway: each first gets a type and content no other row can have.
-	// A row that halves into an entry already stored is a copy of it, and goes, its pin and tag passed on to that
-	// entry. char(92) is a backslash.
+	// Halved in steps, since two contents that differ only in their backslashes would collide halfway: each unmarked
+	// row first gets a type and content no other row can have. One that halves into a stored entry is a copy of it
+	// and goes, its pin and tag passed on. char(92) is a backslash.
 	setAsideDoubled: `UPDATE clipboard SET type = '~' || type, content = id || ':' || ${halved('content')}
 		WHERE literal IS NULL`,
 	keepCopiesPins: `UPDATE clipboard SET
@@ -75,15 +71,11 @@ const SQL = {
 	selectUnprotected: `SELECT id FROM clipboard WHERE ${UNPROTECTED}`,
 	deleteUnprotected: `DELETE FROM clipboard WHERE ${UNPROTECTED}`,
 	selectBeyondLength: BEYOND_LENGTH,
-	selectOldest: OLDEST,
+	selectOldest: `SELECT id FROM clipboard WHERE ${UNPROTECTED}
+		AND (id IN (${BEYOND_LENGTH}) OR datetime < DATETIME('now', ##age::string))`,
 } as const;
 
 type Property = Exclude<keyof ClipboardEntry, keyof GObject.Object | 'id'>;
-
-function updateSql(property: Property): string {
-	const type = property === 'pinned' ? 'boolean' : 'string';
-	return `UPDATE clipboard SET ${property} = ##value::${type}::null WHERE id = ##id::gint`;
-}
 
 type Value = string | number | boolean | null;
 type Values = Record<string, Value>;
@@ -155,20 +147,19 @@ function bind(params: Gda5.Set | null, values: Values) {
 		if (!holder) throw new Error(`Statement has no parameter "${name}"`);
 
 		if (value === null) {
-			// SQL NULL: a value of the parameter's type that holds nothing
+			// SQL NULL is a GValue of the parameter's type that holds nothing
 			const empty = new GObject.Value();
 			empty.init(holder.get_g_type());
 			holder.set_value(empty);
 		} else {
-			// GJS converts the value to a GValue of the parameter's type
 			holder.set_value(value as unknown as GObject.Value);
 		}
 	}
 }
 
 /**
- * Gda 5 runs statements on a thread of its own; polls for the result of the one with this id until it is there or the
- * database is closed. A result never fetched stays in the connection, and a statement given up on still runs.
+ * Polls Gda 5's thread for the result of a statement until it is there or the database is closed: a result never
+ * fetched stays in the connection, and a statement given up on still runs.
  */
 function fetch_result(
 	connection: Gda5.Connection,
@@ -193,27 +184,7 @@ function fetch_result(
 	});
 }
 
-/** Gda 5 runs statements on a thread of its own, and copies the bound values when one is queued */
-function queue(
-	Gda: typeof Gda5,
-	connection: Gda5.Connection,
-	[statement, params]: Prepared,
-	values: Values,
-	cancellable: Gio.Cancellable,
-	lastRow: boolean,
-): Promise<[GObject.Object, Gda5.Set | null]> {
-	bind(params, values);
-	const id = connection.async_statement_execute(
-		statement,
-		params,
-		Gda.StatementModelUsage.RANDOM_ACCESS,
-		null,
-		lastRow,
-	);
-	return fetch_result(connection, id, cancellable);
-}
-
-/** Gda 6 runs statements on the main thread; runs one in an idle callback */
+/** Gda 6 runs statements on the main thread */
 function on_idle<T>(run: () => T): Promise<T> {
 	return new Promise((resolve, reject) => {
 		GLib.idle_add(GLib.PRIORITY_HIGH, () => {
@@ -226,73 +197,6 @@ function on_idle<T>(run: () => T): Promise<T> {
 			return GLib.SOURCE_REMOVE;
 		});
 	});
-}
-
-async function execute_select<T>(
-	Gda: typeof Gda5 | typeof Gda6,
-	connection: Gda5.Connection | Gda6.Connection,
-	[statement, params]: Prepared,
-	values: Values,
-	cancellable: Gio.Cancellable,
-): Promise<DataModel<T>> {
-	if ('async_statement_execute' in connection) {
-		const [result] = await queue(Gda as typeof Gda5, connection, [statement, params], values, cancellable, false);
-		if (!(result instanceof Gda.DataModel)) throw new Error('Statement is not a selection statement');
-		return result as unknown as DataModel<T>;
-	}
-
-	return on_idle(() => {
-		bind(params, values);
-		const model = connection.statement_execute_select(
-			statement as unknown as Gda6.Statement,
-			params as unknown as Gda6.Set | null,
-		);
-		return model as unknown as DataModel<T>;
-	});
-}
-
-async function execute_non_select(
-	Gda: typeof Gda5 | typeof Gda6,
-	connection: Gda5.Connection | Gda6.Connection,
-	[statement, params]: Prepared,
-	values: Values,
-	cancellable: Gio.Cancellable,
-	lastRow: boolean,
-): Promise<[number, Gda5.Set | Gda6.Set | null]> {
-	if ('async_statement_execute' in connection) {
-		const [result, row] = await queue(
-			Gda as typeof Gda5,
-			connection,
-			[statement, params],
-			values,
-			cancellable,
-			lastRow,
-		);
-		if (!(result instanceof Gda.Set)) throw new Error('Statement is a selection statement');
-		const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
-		return [rows ?? -2, row];
-	}
-
-	return on_idle(() => {
-		bind(params, values);
-		return connection.statement_execute_non_select(
-			statement as unknown as Gda6.Statement,
-			params as unknown as Gda6.Set | null,
-		);
-	});
-}
-
-/**
- * Reads a result and disposes of it. A result keeps its statement alive until it is finalized, which GJS leaves to the
- * garbage collector, and a connection closed while one is alive never closes its SQLite database: every disable would
- * keep one, its page cache included. Only the result: GJS crashes finalizing a disposed iterator or GdaSet.
- */
-function read<T, R>(model: DataModel<T>, rows: (iter: DataModelIter<T>) => R): R {
-	try {
-		return rows(model.create_iter());
-	} finally {
-		model.run_dispose();
-	}
 }
 
 function ids(iter: DataModelIter<{ id: number }>): number[] {
@@ -349,15 +253,69 @@ export class GdaDatabase implements Database {
 		return prepared;
 	}
 
-	private async select<T, R>(sql: string, values: Values, rows: (iter: DataModelIter<T>) => R): Promise<R> {
-		return read(
-			await execute_select<T>(this._Gda, this._connection, this.prepared(sql), values, this._cancellable),
-			rows,
+	/** Gda 5 copies the bound values when a statement is queued, so the next one can bind its own */
+	private queue([statement, params]: Prepared, values: Values, lastRow: boolean) {
+		bind(params, values);
+		const id = this._connection.async_statement_execute(
+			statement,
+			params,
+			this._Gda.StatementModelUsage.RANDOM_ACCESS,
+			null,
+			lastRow,
 		);
+		return fetch_result(this._connection, id, this._cancellable);
 	}
 
-	private execute(sql: string, values: Values = {}, lastRow: boolean = false) {
-		return execute_non_select(this._Gda, this._connection, this.prepared(sql), values, this._cancellable, lastRow);
+	private async select<T, R>(sql: string, values: Values, rows: (iter: DataModelIter<T>) => R): Promise<R> {
+		const [statement, params] = this.prepared(sql);
+		const connection = this._connection as Gda5.Connection | Gda6.Connection;
+		let model: DataModel<T>;
+		if ('async_statement_execute' in connection) {
+			const [result] = await this.queue([statement, params], values, false);
+			if (!(result instanceof this._Gda.DataModel)) throw new Error('Statement is not a selection statement');
+			model = result as unknown as DataModel<T>;
+		} else {
+			model = await on_idle(() => {
+				bind(params, values);
+				const selected = connection.statement_execute_select(
+					statement as unknown as Gda6.Statement,
+					params as unknown as Gda6.Set | null,
+				);
+				return selected as unknown as DataModel<T>;
+			});
+		}
+
+		// A result keeps its statement alive until GJS finalizes it, and a connection closed meanwhile never closes
+		// its SQLite database. Only the result: GJS crashes finalizing a disposed iterator or GdaSet.
+		try {
+			return rows(model.create_iter());
+		} finally {
+			model.run_dispose();
+		}
+	}
+
+	private async execute(
+		sql: string,
+		values: Values = {},
+		lastRow: boolean = false,
+	): Promise<[number, Gda5.Set | null]> {
+		const [statement, params] = this.prepared(sql);
+		const connection = this._connection as Gda5.Connection | Gda6.Connection;
+		if ('async_statement_execute' in connection) {
+			const [result, row] = await this.queue([statement, params], values, lastRow);
+			if (!(result instanceof this._Gda.Set)) throw new Error('Statement is a selection statement');
+			const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
+			return [rows ?? -2, row];
+		}
+
+		return on_idle(() => {
+			bind(params, values);
+			const [rows, row] = connection.statement_execute_non_select(
+				statement as unknown as Gda6.Statement,
+				params as unknown as Gda6.Set | null,
+			);
+			return [rows, row as unknown as Gda5.Set | null];
+		});
 	}
 
 	public async init(): Promise<void> {
@@ -537,7 +495,9 @@ export class GdaDatabase implements Database {
 			if (property === 'metadata') value = JSON.stringify(entry['metadata']);
 			else if (property === 'datetime') value = convert_datetime(entry['datetime']);
 
-			const [rows] = await this.execute(updateSql(property), { value, id: entry.id });
+			const type = property === 'pinned' ? 'boolean' : 'string';
+			const sql = `UPDATE clipboard SET ${property} = ##value::${type}::null WHERE id = ##id::gint`;
+			const [rows] = await this.execute(sql, { value, id: entry.id });
 			if (rows !== -1 || (property !== 'type' && property !== 'content')) {
 				return -1; // success
 			}
@@ -570,8 +530,8 @@ export class GdaDatabase implements Database {
 					? await this.select(SQL.selectOldest, { offset, age: `-${olderThanMinutes} minutes` }, ids)
 					: await this.select(SQL.selectBeyondLength, { offset }, ids);
 
-			// Each row selected, and no other. A DELETE with the same WHERE would also take a row that a copy pushed
-			// beyond the history length meanwhile, unreported, and its item would stay in the dialog.
+			// Only the rows selected: a DELETE with the same WHERE would also take, unreported, a row that a copy pushed
+			// beyond the history length meanwhile, and its item would stay in the dialog.
 			const results = await Promise.allSettled(deleted.map((id) => this.execute(SQL.delete, { id })));
 			for (const result of results) {
 				if (result.status === 'rejected') this.ext.logger.error('Failed to delete an old entry', result.reason);

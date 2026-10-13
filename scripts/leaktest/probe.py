@@ -4,14 +4,11 @@
 # dependencies = ["tyro", "pillow"]
 # ///
 """Find what leaks: repeat one JavaScript expression inside the same private shell as leaktest.py, Copyous enabled,
-and read the shell's memory after every round, as leaktest.py reads it.
+and read the shell's memory after every round, as leaktest.py reads it. Each probe, name=expression, runs in a shell
+of its own. The expression sees what the memtest helper's Eval passes it; Copyous's modules are reached through a
+dynamic import of their file in the extension's directory, and its extension object as stateObj.
 
-Each probe is name=expression. The expression is evaluated --per times a round, with --pause seconds after each; it
-sees the shell's Main, St, Clutter, Gio, GLib and System. Copyous's own modules are reached through a dynamic import
-of their file under the extension's directory, and its extension object as stateObj. Each probe runs in a shell of its
-own and prints the readings and the growth per evaluation.
-
-Examples, which bisected what every disable and enable leaked:
+Example:
 
     E="Main.extensionManager.lookup('copyous@boerdereinar.dev')"
     scripts/leaktest/probe.py \\
@@ -76,7 +73,7 @@ def probe(args: Args, name: str, expression: str) -> None:
         shutil.rmtree(run_dir, ignore_errors=True)
 
     evaluations = args.rounds * args.per
-    for k in ("anon", "gpu"):
+    for k in leaktest.KEYS:
         growth, error = leaktest.trend([x[k] for x in readings])
         print(
             f"{name} {k}: {[x[k] for x in readings]} MiB, {growth:+.1f}±{error:.1f} MiB,"

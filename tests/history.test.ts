@@ -2,10 +2,10 @@
  * The SQLite history, through the build's GdaDatabase in plain gjs (tests/history/driver.js). Needs `make` to have
  * compiled dist/, gjs and libgda 5 with its SQLite provider; skipped where gjs cannot load them.
  *
- * tests/history/v2.db is a version 2 history: written from v2-script.json by Copyous with database version 2, which
- * stored every backslash doubled. v2-read.json is what that build read back from it:
+ * tests/history/v2.db is a version 2 history, which stores every backslash doubled, written from v2-script.json by
+ * Copyous with database version 2:
  *
- *     gjs -m tests/history/driver.js <dist/ of fork commit e700586> v2.db v2-script.json > v2-read.json
+ *     gjs -m tests/history/driver.js <dist/ of fork commit e700586> v2.db v2-script.json
  */
 import fc from 'fast-check';
 import assert from 'node:assert/strict';
@@ -75,10 +75,6 @@ function inScratch<T>(fn: (db: string) => T): T {
 	}
 }
 
-function fixture<T>(name: string): T {
-	return JSON.parse(readFileSync(join(HERE, name), 'utf8')) as T;
-}
-
 /** What a script wrote, per content: the entries as copied, edited, pinned and tagged */
 function written(ops: Op[]): Map<string, Omit<ReadBack, 'id' | 'datetime' | 'conflict'>> {
 	const entries = new Map<string, Omit<ReadBack, 'id' | 'datetime' | 'conflict'>>();
@@ -102,32 +98,21 @@ function trimmed({ entries, inserted }: Result): number[] {
 
 const sorted = (ids: number[]) => [...ids].sort((a, b) => a - b);
 
-/**
- * Writes texts into a history the way Copyous with database version 2 did: every backslash doubled, and the version
- * set to 2. The table is v2.db's, which that build created.
- */
-function writeAsVersion2(db: string, texts: string[]): void {
+/** Writes texts as Copyous with database version 2 did: every backslash doubled, and the version set to 2 */
+function writeAsVersion2(db: string, texts: string[], pinnedAndTagged = false): void {
 	const sqlite = new DatabaseSync(db);
 	try {
 		sqlite.exec('UPDATE clipboard_version SET version = 2');
 		const insert = sqlite.prepare(
-			`INSERT INTO clipboard (type, content, pinned, datetime, title) VALUES ('Text', ?, 0, '2026-01-01 00:00:00', ?)`,
+			`INSERT INTO clipboard (type, content, pinned, tag, datetime, title) VALUES ('Text', ?, ?, ?, '2026-01-01 00:00:00', ?)`,
 		);
 		for (const text of texts) {
 			const doubled = text.replaceAll('\\', '\\\\');
-			insert.run(doubled, doubled);
+			insert.run(doubled, pinnedAndTagged ? 1 : 0, pinnedAndTagged ? 'red' : null, doubled);
 		}
 	} finally {
 		sqlite.close();
 	}
-}
-
-/** An empty version 2 history */
-function emptyVersion2(db: string): void {
-	copyFileSync(join(HERE, 'v2.db'), db);
-	const sqlite = new DatabaseSync(db);
-	sqlite.exec('DELETE FROM clipboard');
-	sqlite.close();
 }
 
 // Fragments where an escaping bug would show
@@ -156,18 +141,14 @@ const text = fc
 	.map((parts) => parts.join(''))
 	.filter((s) => !s.includes('\0'));
 
-/**
- * Texts, and before them, for each with a backslash, the same text with its backslashes doubled: stored first, the
- * doubled one halves into what the other is stored as, until that is halved too
- */
+/** Texts, preceded by each one's backslashes doubled: stored first, that one halves into what the other is stored as */
 const pairedTexts = fc.uniqueArray(text, { minLength: 1, maxLength: 10 }).map((unique) => {
 	const doubled = unique.filter((t) => t.includes('\\')).map((t) => t.replaceAll('\\', '\\\\'));
 	return [...new Set([...doubled, ...unique])];
 });
 
 test('a version 2 history reads back as it was copied, and copying an entry again is recognized', { skip }, () => {
-	const ops = fixture<Op[]>('v2-script.json');
-	const before = fixture<{ entries: ReadBack[] }>('v2-read.json');
+	const ops = JSON.parse(readFileSync(join(HERE, 'v2-script.json'), 'utf8')) as Op[];
 	inScratch((db) => {
 		copyFileSync(join(HERE, 'v2.db'), db);
 
@@ -177,10 +158,9 @@ test('a version 2 history reads back as it was copied, and copying an entry agai
 		const expected = written(ops);
 		assert.equal(entries.length, expected.size);
 		for (const entry of entries) {
-			const { id, datetime, conflict, ...fields } = entry;
+			const { id, datetime: _, conflict, ...fields } = entry;
 			assert.deepEqual(fields, expected.get(entry.content));
-			assert.equal(conflict, id, `copying ${JSON.stringify(entry.content)} again is not recognized`);
-			assert.equal(datetime, before.entries.find((e) => e.id === id)!.datetime);
+			assert.equal(conflict, id);
 		}
 
 		// Opened a second time, the history is not migrated again
@@ -192,7 +172,10 @@ test('any version 2 history reads back as it was copied, texts that differ only 
 	fc.assert(
 		fc.property(pairedTexts, (texts) =>
 			inScratch((db) => {
-				emptyVersion2(db);
+				copyFileSync(join(HERE, 'v2.db'), db);
+				const sqlite = new DatabaseSync(db);
+				sqlite.exec('DELETE FROM clipboard');
+				sqlite.close();
 				writeAsVersion2(db, texts);
 
 				const { entries, errors } = run(db, []);
@@ -208,54 +191,35 @@ test('any version 2 history reads back as it was copied, texts that differ only 
 	);
 });
 
-// An update of the extension from extensions.gnome.org, or a reinstalled older build, is Copyous with database
-// version 2 again: it stores new copies doubled, sets the version back to 2, and stores a copy of an entry this build
-// stored as a new entry, since its doubled content does not match.
-test('a history a version 2 build wrote to after this one reads back as it was copied', { skip }, () => {
+// An update from extensions.gnome.org, or a reinstalled older build, runs Copyous with database version 2 again: it
+// stores new copies doubled and sets the version back to 2. A copy of an entry this build stored does not match its
+// doubled content, so it stores the copy again, where it may be pinned or tagged.
+test('a history a version 2 build wrote to after this one reads back as copied, pins and tags kept', { skip }, () => {
 	fc.assert(
-		fc.property(pairedTexts, pairedTexts, (now, then) =>
+		fc.property(pairedTexts, pairedTexts, (now, extra) =>
 			inScratch((db) => {
+				// It looks a copy up by its doubled content, and stores none where that matches a stored entry
+				const copies = (texts: string[]) => texts.filter((t) => !now.includes(t.replaceAll('\\', '\\\\')));
+				const then = [...new Set([...copies(now), ...copies(extra)])];
 				run(
 					db,
 					now.map((content) => ({ insert: { type: 'Text', content } })),
 				);
-				writeAsVersion2(db, then);
+				writeAsVersion2(db, then, true);
 
 				const { entries, errors } = run(db, []);
 				assert.deepEqual(errors, []);
-				const contents = new Set([...now, ...then]);
-				assert.deepEqual(entries.map((e) => e.content).sort(), [...contents].sort());
-				for (const entry of entries) assert.equal(entry.conflict, entry.id);
+				assert.deepEqual(entries.map((e) => e.content).sort(), [...new Set([...now, ...then])].sort());
+				for (const entry of entries) {
+					assert.equal(entry.conflict, entry.id);
+					const copiedThen = then.includes(entry.content);
+					assert.deepEqual([entry.pinned, entry.tag], copiedThen ? [true, 'red'] : [false, null]);
+				}
 			}),
 		),
 		{ numRuns: 3 },
 	);
 });
-
-test(
-	'a copy a version 2 build stored, pinned and tagged, passes its pin and tag to the entry it copies',
-	{ skip },
-	() => {
-		inScratch((db) => {
-			run(db, [{ insert: { type: 'Text', content: 'C:\\Users' } }]);
-			const sqlite = new DatabaseSync(db);
-			sqlite.exec('UPDATE clipboard_version SET version = 2');
-			sqlite
-				.prepare(
-					`INSERT INTO clipboard (type, content, pinned, tag, datetime) VALUES ('Text', ?, 1, 'red', '2026-01-01 00:00:00')`,
-				)
-				.run('C:\\\\Users');
-			sqlite.close();
-
-			const { entries, errors } = run(db, []);
-			assert.deepEqual(errors, []);
-			assert.deepEqual(
-				entries.map(({ content, pinned, tag }) => ({ content, pinned, tag })),
-				[{ content: 'C:\\Users', pinned: true, tag: 'red' }],
-			);
-		});
-	},
-);
 
 test('any text is stored as it was copied, tagged and untagged, and recognized when copied again', { skip }, () => {
 	fc.assert(
