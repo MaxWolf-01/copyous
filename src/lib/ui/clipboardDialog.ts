@@ -21,6 +21,7 @@ import { Icon, loadIcon } from '../common/icons.js';
 import { OpenClipboardDialogBehavior } from '../common/settings.js';
 import { ClipboardEntry } from '../database/database.js';
 import { VERSION } from '../misc/compatibility.js';
+import { destroyMenu } from '../misc/menu.js';
 import { ClipboardScrollView } from './clipboardScrollView.js';
 import { ClipboardItemMenu } from './components/clipboardItemMenu.js';
 import { holdImageDecodes } from './components/contentPreview.js';
@@ -399,6 +400,7 @@ export class ClipboardDialog extends St.Widget {
 		(Main.inputMethod as Clutter.InputMethod).disconnectObject(this);
 		this._ibusManager.disconnectObject(this);
 		this.ext.settings.disconnectObject(this);
+		destroyMenu(this._clipboardItemMenu);
 
 		if (this._perfPaintId >= 0) {
 			global.stage.disconnect(this._perfPaintId);

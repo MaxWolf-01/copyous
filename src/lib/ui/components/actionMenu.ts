@@ -31,6 +31,7 @@ import { Color } from '../../common/color.js';
 import { getActionsConfigPath } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { ClipboardEntry } from '../../database/database.js';
+import { destroyMenuItem } from '../../misc/menu.js';
 import { trim } from './label.js';
 import { QrCodeDialog } from './qrCodeDialog.js';
 import { ShortcutLabel } from './shortcutLabel.js';
@@ -145,7 +146,7 @@ export class ActionPopupMenuSection extends PopupMenu.PopupMenuSection<ActionPop
 	private async updateActions(save: boolean = false) {
 		this._config = await loadConfig(this.ext, save);
 
-		this._menuActions.forEach((a) => a.destroy());
+		this._menuActions.forEach((a) => destroyMenuItem(this, a));
 		this._menuActions = this._config.actions
 			.map((a) => {
 				if (instanceofAction(a)) {

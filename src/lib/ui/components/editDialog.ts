@@ -16,6 +16,7 @@ import { ItemType } from '../../common/constants.js';
 import { registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { ClipboardEntry, CodeMetadata, Language } from '../../database/database.js';
+import { destroyMenu } from '../../misc/menu.js';
 
 /** Entry with proper height for multiline text and event forwarding */
 @registerClass()
@@ -233,6 +234,8 @@ export class LanguageButton extends St.Button {
 		menuManager.addMenu(this._popupMenu, 0);
 
 		this._popupMenu.connectObject('language', (_obj: unknown, l: Language) => (this.language = l), this);
+		// See destroyMenu()
+		this.connect('destroy', () => destroyMenu(this._popupMenu));
 	}
 
 	get language() {
@@ -246,11 +249,6 @@ export class LanguageButton extends St.Button {
 
 	override vfunc_clicked(_clicked_button: number) {
 		this._popupMenu.open(BoxPointer.PopupAnimation.FULL);
-	}
-
-	override destroy() {
-		this._popupMenu.destroy();
-		super.destroy();
 	}
 }
 

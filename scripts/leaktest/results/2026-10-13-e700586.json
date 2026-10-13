@@ -1,0 +1,720 @@
+{
+ "build": "2.0.1-max3-3+e700586",
+ "zip_sha256": "e5ebe429dc2ec4111fab69c095b7582fe34cda734cb62c8b93c50dd6b020fae0",
+ "backend": "sqlite",
+ "settings": "[org/gnome/shell/extensions/copyous]\nauto-hide-search=true\nclipboard-history='keep-all'\nclipboard-orientation='vertical'\nclipboard-position-horizontal='top'\nclipboard-position-vertical='fill'\nclipboard-size=600\ndisable-hljs-dialog=false\ndynamic-item-height=true\nheader-controls-visibility='visible-on-hover'\nincognito=false\nindicator-display='icon-only'\nitem-height=128\nitem-width=512\nopen-clipboard-dialog-shortcut=['<Super>v']\nshow-at-cursor=false\nshow-at-pointer=true\nshow-header=false\nshow-scrollbar=true\nswap-copy-shortcut=false\ntoggle-incognito-mode-shortcut=['<Shift><Control><Super>v']\n\n[org/gnome/shell/extensions/copyous/file-item]\nfile-preview-visibility='file-info'\n\n[org/gnome/shell/extensions/copyous/image-item]\nbackground-size='cover'\nshow-image-info=true\n\n[org/gnome/shell/extensions/copyous/link-item]\nlink-preview-orientation='horizontal'\n\n[org/gnome/shell/extensions/copyous/theme]\ntheme='default'\n",
+ "source": "e700586",
+ "harness": "v2.0.1-max3-18-gb4249c6",
+ "runs": [
+  {
+   "workload": "text",
+   "copyous": false,
+   "repeat": 0,
+   "events": 300,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 96.1,
+     "gpu": 65.5
+    },
+    {
+     "round": 1,
+     "anon": 96.8,
+     "gpu": 65.5
+    },
+    {
+     "round": 2,
+     "anon": 96.8,
+     "gpu": 65.5
+    },
+    {
+     "round": 3,
+     "anon": 96.7,
+     "gpu": 65.5
+    },
+    {
+     "round": 4,
+     "anon": 96.8,
+     "gpu": 65.5
+    },
+    {
+     "round": 5,
+     "anon": 96.8,
+     "gpu": 65.5
+    },
+    {
+     "round": 6,
+     "anon": 96.8,
+     "gpu": 65.5
+    },
+    {
+     "round": 7,
+     "anon": 97.0,
+     "gpu": 65.5
+    },
+    {
+     "round": 8,
+     "anon": 96.9,
+     "gpu": 65.5
+    },
+    {
+     "round": 9,
+     "anon": 97.0,
+     "gpu": 65.5
+    },
+    {
+     "round": 10,
+     "anon": 97.0,
+     "gpu": 65.5
+    },
+    {
+     "round": 11,
+     "anon": 97.0,
+     "gpu": 65.5
+    },
+    {
+     "round": 12,
+     "anon": 97.1,
+     "gpu": 65.5
+    }
+   ],
+   "growth": {
+    "anon": 0.6,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.1,
+    "gpu": 0.0
+   }
+  },
+  {
+   "workload": "text",
+   "copyous": true,
+   "repeat": 0,
+   "events": 300,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 179.5,
+     "gpu": 131.1
+    },
+    {
+     "round": 1,
+     "anon": 178.8,
+     "gpu": 132.9
+    },
+    {
+     "round": 2,
+     "anon": 179.9,
+     "gpu": 134.1
+    },
+    {
+     "round": 3,
+     "anon": 181.3,
+     "gpu": 136.5
+    },
+    {
+     "round": 4,
+     "anon": 183.9,
+     "gpu": 140.3
+    },
+    {
+     "round": 5,
+     "anon": 185.5,
+     "gpu": 136.4
+    },
+    {
+     "round": 6,
+     "anon": 186.8,
+     "gpu": 134.7
+    },
+    {
+     "round": 7,
+     "anon": 188.7,
+     "gpu": 139.3
+    },
+    {
+     "round": 8,
+     "anon": 189.8,
+     "gpu": 133.4
+    },
+    {
+     "round": 9,
+     "anon": 191.3,
+     "gpu": 129.3
+    },
+    {
+     "round": 10,
+     "anon": 195.1,
+     "gpu": 129.9
+    },
+    {
+     "round": 11,
+     "anon": 194.3,
+     "gpu": 130.5
+    },
+    {
+     "round": 12,
+     "anon": 196.2,
+     "gpu": 134.5
+    }
+   ],
+   "growth": {
+    "anon": 18.7,
+    "gpu": -2.7
+   },
+   "growth_error": {
+    "anon": 0.8,
+    "gpu": 3.1
+   }
+  },
+  {
+   "workload": "code",
+   "copyous": false,
+   "repeat": 0,
+   "events": 300,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 97.8,
+     "gpu": 63.0
+    },
+    {
+     "round": 1,
+     "anon": 98.3,
+     "gpu": 63.0
+    },
+    {
+     "round": 2,
+     "anon": 98.3,
+     "gpu": 63.0
+    },
+    {
+     "round": 3,
+     "anon": 98.3,
+     "gpu": 63.0
+    },
+    {
+     "round": 4,
+     "anon": 98.3,
+     "gpu": 63.0
+    },
+    {
+     "round": 5,
+     "anon": 98.6,
+     "gpu": 63.0
+    },
+    {
+     "round": 6,
+     "anon": 98.5,
+     "gpu": 63.0
+    },
+    {
+     "round": 7,
+     "anon": 98.5,
+     "gpu": 63.0
+    },
+    {
+     "round": 8,
+     "anon": 98.5,
+     "gpu": 63.0
+    },
+    {
+     "round": 9,
+     "anon": 98.6,
+     "gpu": 63.0
+    },
+    {
+     "round": 10,
+     "anon": 98.7,
+     "gpu": 63.0
+    },
+    {
+     "round": 11,
+     "anon": 98.7,
+     "gpu": 63.0
+    },
+    {
+     "round": 12,
+     "anon": 98.8,
+     "gpu": 63.0
+    }
+   ],
+   "growth": {
+    "anon": 0.7,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.1,
+    "gpu": 0.0
+   }
+  },
+  {
+   "workload": "code",
+   "copyous": true,
+   "repeat": 0,
+   "events": 300,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 190.9,
+     "gpu": 128.1
+    },
+    {
+     "round": 1,
+     "anon": 189.5,
+     "gpu": 128.5
+    },
+    {
+     "round": 2,
+     "anon": 191.4,
+     "gpu": 133.4
+    },
+    {
+     "round": 3,
+     "anon": 193.7,
+     "gpu": 129.8
+    },
+    {
+     "round": 4,
+     "anon": 196.1,
+     "gpu": -0.2
+    },
+    {
+     "round": 5,
+     "anon": 198.7,
+     "gpu": 132.9
+    },
+    {
+     "round": 6,
+     "anon": 201.2,
+     "gpu": 137.1
+    },
+    {
+     "round": 7,
+     "anon": 204.0,
+     "gpu": 137.2
+    },
+    {
+     "round": 8,
+     "anon": 206.2,
+     "gpu": 135.4
+    },
+    {
+     "round": 9,
+     "anon": 207.8,
+     "gpu": 135.6
+    },
+    {
+     "round": 10,
+     "anon": 213.5,
+     "gpu": 140.2
+    },
+    {
+     "round": 11,
+     "anon": 218.4,
+     "gpu": 145.0
+    },
+    {
+     "round": 12,
+     "anon": 229.3,
+     "gpu": -0.2
+    }
+   ],
+   "growth": {
+    "anon": 35.0,
+    "gpu": -24.2
+   },
+   "growth_error": {
+    "anon": 3.2,
+    "gpu": 46.7
+   }
+  },
+  {
+   "workload": "image",
+   "copyous": false,
+   "repeat": 0,
+   "events": 72,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 99.8,
+     "gpu": 65.5
+    },
+    {
+     "round": 1,
+     "anon": 99.5,
+     "gpu": 65.5
+    },
+    {
+     "round": 2,
+     "anon": 99.5,
+     "gpu": 65.5
+    },
+    {
+     "round": 3,
+     "anon": 99.5,
+     "gpu": 65.5
+    },
+    {
+     "round": 4,
+     "anon": 99.4,
+     "gpu": 65.5
+    },
+    {
+     "round": 5,
+     "anon": 99.6,
+     "gpu": 65.5
+    },
+    {
+     "round": 6,
+     "anon": 99.5,
+     "gpu": 65.5
+    },
+    {
+     "round": 7,
+     "anon": 99.5,
+     "gpu": 65.5
+    },
+    {
+     "round": 8,
+     "anon": 99.5,
+     "gpu": 65.5
+    },
+    {
+     "round": 9,
+     "anon": 99.6,
+     "gpu": 65.5
+    },
+    {
+     "round": 10,
+     "anon": 99.6,
+     "gpu": 65.5
+    },
+    {
+     "round": 11,
+     "anon": 99.6,
+     "gpu": 65.5
+    },
+    {
+     "round": 12,
+     "anon": 99.6,
+     "gpu": 65.5
+    }
+   ],
+   "growth": {
+    "anon": 0.0,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.1,
+    "gpu": 0.0
+   }
+  },
+  {
+   "workload": "image",
+   "copyous": true,
+   "repeat": 0,
+   "events": 72,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 137.6,
+     "gpu": 96.1
+    },
+    {
+     "round": 1,
+     "anon": 137.7,
+     "gpu": 95.9
+    },
+    {
+     "round": 2,
+     "anon": 137.8,
+     "gpu": 96.1
+    },
+    {
+     "round": 3,
+     "anon": 138.0,
+     "gpu": 102.4
+    },
+    {
+     "round": 4,
+     "anon": 138.3,
+     "gpu": 100.3
+    },
+    {
+     "round": 5,
+     "anon": 138.8,
+     "gpu": 102.5
+    },
+    {
+     "round": 6,
+     "anon": 139.1,
+     "gpu": 102.5
+    },
+    {
+     "round": 7,
+     "anon": 139.3,
+     "gpu": 96.5
+    },
+    {
+     "round": 8,
+     "anon": 139.6,
+     "gpu": 96.5
+    },
+    {
+     "round": 9,
+     "anon": 139.8,
+     "gpu": 98.1
+    },
+    {
+     "round": 10,
+     "anon": 140.1,
+     "gpu": 97.9
+    },
+    {
+     "round": 11,
+     "anon": 140.2,
+     "gpu": 100.3
+    },
+    {
+     "round": 12,
+     "anon": 140.6,
+     "gpu": 96.7
+    }
+   ],
+   "growth": {
+    "anon": 3.2,
+    "gpu": 0.4
+   },
+   "growth_error": {
+    "anon": 0.1,
+    "gpu": 2.4
+   }
+  },
+  {
+   "workload": "toggle",
+   "copyous": false,
+   "repeat": 0,
+   "events": 48,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 94.8,
+     "gpu": 62.9
+    },
+    {
+     "round": 1,
+     "anon": 94.8,
+     "gpu": 62.9
+    },
+    {
+     "round": 2,
+     "anon": 94.8,
+     "gpu": 62.9
+    },
+    {
+     "round": 3,
+     "anon": 94.9,
+     "gpu": 62.9
+    },
+    {
+     "round": 4,
+     "anon": 94.9,
+     "gpu": 62.9
+    },
+    {
+     "round": 5,
+     "anon": 95.0,
+     "gpu": 62.9
+    },
+    {
+     "round": 6,
+     "anon": 95.1,
+     "gpu": 62.9
+    },
+    {
+     "round": 7,
+     "anon": 95.1,
+     "gpu": 62.9
+    },
+    {
+     "round": 8,
+     "anon": 95.0,
+     "gpu": 63.1
+    },
+    {
+     "round": 9,
+     "anon": 95.1,
+     "gpu": 63.1
+    },
+    {
+     "round": 10,
+     "anon": 95.0,
+     "gpu": 63.1
+    },
+    {
+     "round": 11,
+     "anon": 95.0,
+     "gpu": 63.1
+    },
+    {
+     "round": 12,
+     "anon": 96.7,
+     "gpu": 63.0
+    }
+   ],
+   "growth": {
+    "anon": 0.9,
+    "gpu": 0.2
+   },
+   "growth_error": {
+    "anon": 0.4,
+    "gpu": 0.1
+   }
+  },
+  {
+   "workload": "toggle",
+   "copyous": true,
+   "repeat": 0,
+   "events": 48,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 169.4,
+     "gpu": 71.7
+    },
+    {
+     "round": 1,
+     "anon": 180.0,
+     "gpu": 72.2
+    },
+    {
+     "round": 2,
+     "anon": 187.0,
+     "gpu": 72.7
+    },
+    {
+     "round": 3,
+     "anon": 194.1,
+     "gpu": 73.2
+    },
+    {
+     "round": 4,
+     "anon": 201.7,
+     "gpu": 73.7
+    },
+    {
+     "round": 5,
+     "anon": 209.1,
+     "gpu": 74.3
+    },
+    {
+     "round": 6,
+     "anon": 218.5,
+     "gpu": 74.7
+    },
+    {
+     "round": 7,
+     "anon": 226.4,
+     "gpu": 76.1
+    },
+    {
+     "round": 8,
+     "anon": 234.8,
+     "gpu": 76.5
+    },
+    {
+     "round": 9,
+     "anon": 241.1,
+     "gpu": 77.1
+    },
+    {
+     "round": 10,
+     "anon": 250.8,
+     "gpu": 77.5
+    },
+    {
+     "round": 11,
+     "anon": 258.9,
+     "gpu": 77.2
+    },
+    {
+     "round": 12,
+     "anon": 265.8,
+     "gpu": 77.7
+    }
+   ],
+   "growth": {
+    "anon": 95.8,
+    "gpu": 6.5
+   },
+   "growth_error": {
+    "anon": 0.8,
+    "gpu": 0.3
+   }
+  }
+ ],
+ "verdicts": {
+  "text": {
+   "noise": {
+    "anon": 0.6,
+    "gpu": 0.0
+   },
+   "worst": {
+    "anon": 18.7,
+    "gpu": -2.7
+   },
+   "detectable_kib_per_event": {
+    "anon": 2.0,
+    "gpu": 0.3
+   },
+   "pass": false
+  },
+  "code": {
+   "noise": {
+    "anon": 0.7,
+    "gpu": 0.0
+   },
+   "worst": {
+    "anon": 35.0,
+    "gpu": -24.2
+   },
+   "detectable_kib_per_event": {
+    "anon": 2.4,
+    "gpu": 0.3
+   },
+   "pass": false
+  },
+  "image": {
+   "noise": {
+    "anon": 0.0,
+    "gpu": 0.0
+   },
+   "worst": {
+    "anon": 3.2,
+    "gpu": 0.4
+   },
+   "detectable_kib_per_event": {
+    "anon": 1.4,
+    "gpu": 1.4
+   },
+   "pass": false
+  },
+  "toggle": {
+   "noise": {
+    "anon": 0.9,
+    "gpu": 0.2
+   },
+   "worst": {
+    "anon": 95.8,
+    "gpu": 6.5
+   },
+   "detectable_kib_per_event": {
+    "anon": 19.2,
+    "gpu": 4.3
+   },
+   "pass": false
+  }
+ }
+}

@@ -13,6 +13,7 @@ import { ItemType, ItemTypes, Tag, Tags } from '../common/constants.js';
 import { registerClass } from '../common/gjs.js';
 import type { SearchQuery } from '../common/historyList.js';
 import { Icon, loadIcon } from '../common/icons.js';
+import { destroyMenu } from '../misc/menu.js';
 import { TagsItem } from './components/tagsItem.js';
 
 @registerClass()
@@ -239,6 +240,8 @@ export class SearchEntry extends St.Entry {
 
 		const menuManager = new PopupMenu.PopupMenuManager(this);
 		menuManager.addMenu(this._menu, 0);
+		// See destroyMenu()
+		this.connect('destroy', () => destroyMenu(this._menu));
 
 		this._menu.connect('tag-changed', (_menu: unknown, tag: Tag | null) => {
 			this.tag = tag;
@@ -459,12 +462,5 @@ export class SearchEntry extends St.Entry {
 			this.tag = null;
 			this.type = null;
 		}
-	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		this._menu.destroy();
-
-		super.destroy();
 	}
 }

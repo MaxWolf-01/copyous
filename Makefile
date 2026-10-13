@@ -67,7 +67,8 @@ lint-fix:
 	pnpm exec eslint src tests --ext .ts --fix
 	pnpm exec prettier src tests resources/css --write
 
-test:
+# tests/history.test.ts reads the compiled database module in dist/
+test: $(TSC)
 	pnpm exec tsc -p tests
 	pnpm exec tsx --test tests/*.test.ts tests/properties/*.test.ts
 
@@ -77,6 +78,10 @@ shexli: $(DIST_ZIP)
 # Memory and latency of image previews, in a private headless shell (scripts/memtest/memtest.py --help)
 memtest: $(DIST_ZIP)
 	scripts/memtest/memtest.py --zip $<
+
+# Memory growth from copying and screen locks, in a private headless shell (scripts/leaktest/leaktest.py --help)
+leaktest: $(DIST_ZIP)
+	scripts/leaktest/leaktest.py --zip $<
 
 # Open and scroll latency, in a private headless shell (scripts/perftest/perftest.py --help)
 perftest: $(DIST_ZIP)

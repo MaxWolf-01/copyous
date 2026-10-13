@@ -1,0 +1,39 @@
+{
+	"what": "The author's own Copyous history (clipboard.db), copied from its live location without opening it for writing; each copy copied twice more, one read by the build of fork commit e700586 (database version 2), the other by this one, which migrates it. Every entry is then looked up by its type and content, as a copy of it again would be. A difference is a field of an entry that the two builds read back differently.",
+	"this_build": "a48dc37",
+	"copies": [
+		{
+			"copy_taken": "2026-10-13T18:41:48+02:00",
+			"version_before": 2,
+			"version_after": 3,
+			"entries": 301,
+			"entries_after": 301,
+			"read_back_identical": 300,
+			"differences": [
+				{
+					"type": "Link",
+					"fields": ["metadata"],
+					"build_e700586": "metadata null: \"Failed to parse metadata\"",
+					"this_build": "metadata read"
+				}
+			],
+			"not_recognized_when_copied_again": {
+				"build_e700586": 0,
+				"this_build": 0
+			}
+		},
+		{
+			"copy_taken": "2026-10-13T20:35:23+02:00",
+			"version_before": 2,
+			"version_after": 3,
+			"entries": 301,
+			"entries_after": 301,
+			"read_back_identical": 301,
+			"differences": [],
+			"not_recognized_when_copied_again": {
+				"build_e700586": 0,
+				"this_build": 0
+			}
+		}
+	]
+}

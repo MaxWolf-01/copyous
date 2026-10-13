@@ -10,19 +10,76 @@ import { ItemType, getDataPath } from '../common/constants.js';
 import { ClipboardHistory } from '../common/settings.js';
 import { ClipboardEntry, Database, Metadata } from './database.js';
 
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 
-interface SqlBuilder<T> extends Omit<Gda5.SqlBuilder, 'add_field_value_as_gvalue'> {
-	add_id<K extends Extract<keyof T, string>>(str: K): Gda5.SqlBuilderId;
+// Never write a value into the SQL text: libgda stores it with every backslash doubled, and holds native memory in
+// proportion to it. Values are bound to the ##name::type parameters of statements parsed once per connection.
+const UNPROTECTED = 'NOT (pinned OR tag IS NOT NULL)';
+const COPY_OF = `dup.literal IS NULL AND dup.type = '~' || clipboard.type
+	AND substr(dup.content, length(dup.id) + 2) = clipboard.content`;
+const halved = (column: string) => `replace(${column}, char(92) || char(92), char(92))`;
+const BEYOND_LENGTH = `SELECT id FROM clipboard WHERE ${UNPROTECTED} ORDER BY datetime DESC LIMIT -1 OFFSET ##offset::gint`;
 
-	select_add_field<K extends Extract<keyof T, string>>(
-		field_name: K,
-		table_name: string | null,
-		alias: string | null,
-	): Gda5.SqlBuilderId;
+const SQL = {
+	createVersionTable: `CREATE TABLE IF NOT EXISTS 'clipboard_version' (
+		'id'      integer PRIMARY KEY CHECK (id = 1),
+		'version' integer
+	)`,
+	selectVersion: 'SELECT version FROM clipboard_version',
+	insertVersion: 'INSERT OR IGNORE INTO clipboard_version (id, version) VALUES (1, 0)',
+	updateVersion: 'UPDATE clipboard_version SET version = ##version::gint',
+	createTable: `CREATE TABLE IF NOT EXISTS 'clipboard' (
+		'id'       integer   NOT NULL UNIQUE PRIMARY KEY AUTOINCREMENT,
+		'type'     text      NOT NULL,
+		'content'  text      NOT NULL,
+		'pinned'   boolean   NOT NULL,
+		'tag'      text,
+		'datetime' timestamp NOT NULL,
+		'metadata' text,
+		UNIQUE ('type', 'content')
+	)`,
+	addTitle: `ALTER TABLE 'clipboard' ADD COLUMN 'title' text`,
+	// Set on every row stored as copied. A build before version 3 doubles every backslash and sets the version back
+	// to 2, so its rows lack it even after this build ran. A text such a build edits in a marked row stays doubled.
+	addLiteral: `ALTER TABLE 'clipboard' ADD COLUMN 'literal' boolean`,
+	// Halved in steps, since two contents that differ only in their backslashes would collide halfway: each unmarked
+	// row first gets a type and content no other row can have. One that halves into a stored entry is a copy of it
+	// and goes, its pin and tag passed on. char(92) is a backslash.
+	setAsideDoubled: `UPDATE clipboard SET type = '~' || type, content = id || ':' || ${halved('content')}
+		WHERE literal IS NULL`,
+	keepCopiesPins: `UPDATE clipboard SET
+		pinned = pinned OR coalesce((SELECT max(dup.pinned) FROM clipboard AS dup WHERE ${COPY_OF}), 0),
+		tag = coalesce(tag, (SELECT max(dup.tag) FROM clipboard AS dup WHERE ${COPY_OF}))
+		WHERE literal`,
+	deleteCopies: `DELETE FROM clipboard WHERE literal IS NULL AND substr(content, length(id) + 2) IN
+		(SELECT kept.content FROM clipboard AS kept WHERE kept.literal AND '~' || kept.type = clipboard.type)`,
+	restoreHalved: `UPDATE OR IGNORE clipboard SET
+		type = substr(type, 2), content = substr(content, length(id) + 2),
+		title = ${halved('title')}, metadata = ${halved('metadata')}, literal = 1
+		WHERE literal IS NULL`,
+	deleteLeftCopies: 'DELETE FROM clipboard WHERE literal IS NULL',
+	begin: 'BEGIN',
+	commit: 'COMMIT',
+	rollback: 'ROLLBACK',
+	entries: 'SELECT id, type, content, pinned, tag, datetime, metadata, title FROM clipboard ORDER BY datetime DESC',
+	conflict: 'SELECT id FROM clipboard WHERE type = ##type::string AND content = ##content::string LIMIT 1',
+	insert: `INSERT INTO clipboard (type, content, pinned, datetime, metadata, literal)
+		VALUES (##type::string, ##content::string, ##pinned::boolean, ##datetime::string, ##metadata::string::null, 1)`,
+	delete: 'DELETE FROM clipboard WHERE id = ##id::gint',
+	selectAll: 'SELECT id FROM clipboard',
+	deleteAll: 'DELETE FROM clipboard',
+	selectUnprotected: `SELECT id FROM clipboard WHERE ${UNPROTECTED}`,
+	deleteUnprotected: `DELETE FROM clipboard WHERE ${UNPROTECTED}`,
+	selectBeyondLength: BEYOND_LENGTH,
+	selectOldest: `SELECT id FROM clipboard WHERE ${UNPROTECTED}
+		AND (id IN (${BEYOND_LENGTH}) OR datetime < DATETIME('now', ##age::string))`,
+} as const;
 
-	add_field_value_as_gvalue<K extends Extract<keyof T, string>>(key: K, value: T[K] | string): void;
-}
+type Property = Exclude<keyof ClipboardEntry, keyof GObject.Object | 'id'>;
+
+type Value = string | number | boolean | null;
+type Values = Record<string, Value>;
+type Prepared = [Gda5.Statement, Gda5.Set | null];
 
 interface DataModel<T> extends Omit<Gda5.DataModel, 'create_iter'> {
 	create_iter(): DataModelIter<T>;
@@ -30,6 +87,17 @@ interface DataModel<T> extends Omit<Gda5.DataModel, 'create_iter'> {
 
 interface DataModelIter<T> extends Omit<Gda5.DataModelIter, 'get_value_for_field'> {
 	get_value_for_field<K extends Extract<keyof T, string>>(field_name: K): T[K];
+}
+
+interface Row {
+	id: number;
+	type: ItemType;
+	content: string;
+	pinned: boolean;
+	tag: ClipboardEntry['tag'];
+	datetime: GLib.DateTime | Gda5.Timestamp;
+	metadata: string | null;
+	title: string | null;
 }
 
 function new_connection(Gda: typeof Gda5, cncString: string): Gda5.Connection {
@@ -73,159 +141,74 @@ function open_async(connection: Gda5.Connection | Gda6.Connection): Promise<bool
 	});
 }
 
-function add_expr_value(builder: Gda5.SqlBuilder | Gda6.SqlBuilder | SqlBuilder<unknown>, value: unknown) {
-	if (builder.add_expr_value.length === 1) {
-		return (builder as Gda6.SqlBuilder).add_expr_value(value as GObject.Value);
-	} else {
-		return (builder as Gda5.SqlBuilder).add_expr_value(null, value as GObject.Value);
+function bind(params: Gda5.Set | null, values: Values) {
+	for (const [name, value] of Object.entries(values)) {
+		const holder = params?.get_holder(name);
+		if (!holder) throw new Error(`Statement has no parameter "${name}"`);
+
+		if (value === null) {
+			// SQL NULL is a GValue of the parameter's type that holds nothing
+			const empty = new GObject.Value();
+			empty.init(holder.get_g_type());
+			holder.set_value(empty);
+		} else {
+			holder.set_value(value as unknown as GObject.Value);
+		}
 	}
+}
+
+/**
+ * Polls Gda 5's thread for the result of a statement until it is there or the database is closed: a result never
+ * fetched stays in the connection, and a statement given up on still runs.
+ */
+function fetch_result(
+	connection: Gda5.Connection,
+	id: number,
+	cancellable: Gio.Cancellable,
+): Promise<[GObject.Object, Gda5.Set | null]> {
+	return new Promise((resolve, reject) => {
+		const timeoutId = GLib.timeout_add(GLib.PRIORITY_HIGH, 100, () => {
+			try {
+				const [result, lastRow] = connection.async_fetch_result(id);
+				if (!result) return GLib.SOURCE_CONTINUE;
+				resolve([result, lastRow]);
+			} catch (error) {
+				reject(error as Error);
+			}
+
+			cancellable.disconnect(cancellableId);
+			return GLib.SOURCE_REMOVE;
+		});
+
+		const cancellableId = cancellable.connect(() => GLib.source_remove(timeoutId));
+	});
+}
+
+/** Gda 6 runs statements on the main thread */
+function on_idle<T>(run: () => T): Promise<T> {
+	return new Promise((resolve, reject) => {
+		GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+			try {
+				resolve(run());
+			} catch (error) {
+				reject(error as Error);
+			}
+
+			return GLib.SOURCE_REMOVE;
+		});
+	});
+}
+
+function ids(iter: DataModelIter<{ id: number }>): number[] {
+	const result: number[] = [];
+	while (iter.move_next()) {
+		result.push(iter.get_value_for_field('id'));
+	}
+	return result;
 }
 
 function convert_datetime(datetime: GLib.DateTime): string {
 	return datetime.to_utc()!.format('%Y-%m-%d %H:%M:%S')!;
-}
-
-// Unescape null values in sql since Gda.Null is not supported in gda 5
-function unescape_sql(connection: Gda5.Connection, builder: Gda5.SqlBuilder | SqlBuilder<unknown>): Gda5.Statement {
-	const bstmt = builder.get_statement();
-	const sql = connection.statement_to_sql(bstmt, bstmt.get_parameters()[1], null)[0];
-
-	const unescapedSql = sql.replace(/(?<!')'NULL'(?!')/g, 'NULL');
-	return connection.parse_sql_string(unescapedSql)[0];
-}
-
-function async_statement_execute_select<T>(
-	Gda: typeof Gda5 | typeof Gda6,
-	connection: Gda5.Connection | Gda6.Connection,
-	statement: Gda5.Statement | Gda6.Statement,
-	cancellable: Gio.Cancellable,
-): Promise<DataModel<T>> {
-	return new Promise((resolve, reject) => {
-		if ('async_statement_execute' in connection) {
-			// Gda 5
-			const id = connection.async_statement_execute(
-				statement as Gda5.Statement,
-				null,
-				Gda.StatementModelUsage.RANDOM_ACCESS,
-				null,
-				false,
-			);
-
-			let i = 0;
-			const timeoutId = GLib.timeout_add(GLib.PRIORITY_HIGH, 100, () => {
-				try {
-					const [result] = connection.async_fetch_result(id);
-					if (result) {
-						if (result instanceof Gda.DataModel) {
-							resolve(result as DataModel<T>);
-						} else {
-							reject(new Error('Statement is not a selection statement'));
-						}
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					if (i >= 10) {
-						reject(new Error('Timeout'));
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					i++;
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_CONTINUE;
-				} catch (error) {
-					reject(error as Error);
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_REMOVE;
-				}
-			});
-
-			const cancellableId = cancellable.connect(() => GLib.source_remove(timeoutId));
-		} else {
-			// Gda 6
-			GLib.idle_add(GLib.PRIORITY_HIGH, () => {
-				try {
-					const datamodel = connection.statement_execute_select(statement as Gda6.Statement, null);
-					resolve(datamodel as unknown as DataModel<T>);
-				} catch (error) {
-					reject(error as Error);
-				}
-
-				return GLib.SOURCE_REMOVE;
-			});
-		}
-	});
-}
-
-function async_statement_execute_non_select(
-	Gda: typeof Gda5 | typeof Gda6,
-	connection: Gda5.Connection | Gda6.Connection,
-	statement: Gda5.Statement | Gda6.Statement,
-	cancellable: Gio.Cancellable,
-): Promise<[number, Gda5.Set | Gda6.Set | null]> {
-	return new Promise((resolve, reject) => {
-		if ('async_statement_execute' in connection) {
-			// Gda 5
-			const id = connection.async_statement_execute(
-				statement as Gda5.Statement,
-				null,
-				Gda.StatementModelUsage.RANDOM_ACCESS,
-				null,
-				true,
-			);
-
-			let i = 0;
-			const timeoutId = GLib.timeout_add(GLib.PRIORITY_HIGH, 100, () => {
-				try {
-					const [result, lastRow] = connection.async_fetch_result(id);
-					if (result) {
-						if (result instanceof Gda.Set) {
-							const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
-							resolve([rows ?? -2, lastRow]);
-						} else {
-							reject(new Error('Statement is a selection statement'));
-						}
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					if (i >= 10) {
-						reject(new Error('Timeout'));
-						cancellable.disconnect(cancellableId);
-						return GLib.SOURCE_REMOVE;
-					}
-
-					i++;
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_CONTINUE;
-				} catch (error) {
-					reject(error as Error);
-					cancellable.disconnect(cancellableId);
-					return GLib.SOURCE_REMOVE;
-				}
-			});
-
-			const cancellableId = cancellable.connect(() => GLib.source_remove(timeoutId));
-		} else {
-			// Gda 6
-			GLib.idle_add(GLib.PRIORITY_HIGH, () => {
-				try {
-					const result = connection.statement_execute_non_select(statement as Gda6.Statement, null);
-					resolve(result);
-				} catch (error) {
-					reject(error as Error);
-				}
-
-				return GLib.SOURCE_REMOVE;
-			});
-		}
-	});
-}
-
-// Remove double backslashes since libgda's sqlite escaping is broken
-function unescapeContent(content: string): string {
-	return content.replace(/\\\\/g, '\\');
 }
 
 /**
@@ -235,6 +218,7 @@ export class GdaDatabase implements Database {
 	private readonly _Gda: typeof Gda;
 	private readonly _connection: Gda.Connection;
 	private readonly _cancellable: Gio.Cancellable = new Gio.Cancellable();
+	private readonly _statements: Map<string, Prepared> = new Map();
 
 	constructor(
 		private ext: CopyousExtension,
@@ -260,93 +244,129 @@ export class GdaDatabase implements Database {
 		this._connection = new_connection(this._Gda, cncString);
 	}
 
+	private prepared(sql: string): Prepared {
+		let prepared = this._statements.get(sql);
+		if (!prepared) {
+			prepared = this._connection.parse_sql_string(sql);
+			this._statements.set(sql, prepared);
+		}
+		return prepared;
+	}
+
+	/** Gda 5 copies the bound values when a statement is queued, so the next one can bind its own */
+	private queue([statement, params]: Prepared, values: Values, lastRow: boolean) {
+		bind(params, values);
+		const id = this._connection.async_statement_execute(
+			statement,
+			params,
+			this._Gda.StatementModelUsage.RANDOM_ACCESS,
+			null,
+			lastRow,
+		);
+		return fetch_result(this._connection, id, this._cancellable);
+	}
+
+	private async select<T, R>(sql: string, values: Values, rows: (iter: DataModelIter<T>) => R): Promise<R> {
+		const [statement, params] = this.prepared(sql);
+		const connection = this._connection as Gda5.Connection | Gda6.Connection;
+		let model: DataModel<T>;
+		if ('async_statement_execute' in connection) {
+			const [result] = await this.queue([statement, params], values, false);
+			if (!(result instanceof this._Gda.DataModel)) throw new Error('Statement is not a selection statement');
+			model = result as unknown as DataModel<T>;
+		} else {
+			model = await on_idle(() => {
+				bind(params, values);
+				const selected = connection.statement_execute_select(
+					statement as unknown as Gda6.Statement,
+					params as unknown as Gda6.Set | null,
+				);
+				return selected as unknown as DataModel<T>;
+			});
+		}
+
+		// A result keeps its statement alive until GJS finalizes it, and a connection closed meanwhile never closes
+		// its SQLite database. Only the result: GJS crashes finalizing a disposed iterator or GdaSet.
+		try {
+			return rows(model.create_iter());
+		} finally {
+			model.run_dispose();
+		}
+	}
+
+	private async execute(
+		sql: string,
+		values: Values = {},
+		lastRow: boolean = false,
+	): Promise<[number, Gda5.Set | null]> {
+		const [statement, params] = this.prepared(sql);
+		const connection = this._connection as Gda5.Connection | Gda6.Connection;
+		if ('async_statement_execute' in connection) {
+			const [result, row] = await this.queue([statement, params], values, lastRow);
+			if (!(result instanceof this._Gda.Set)) throw new Error('Statement is a selection statement');
+			const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
+			return [rows ?? -2, row];
+		}
+
+		return on_idle(() => {
+			bind(params, values);
+			const [rows, row] = connection.statement_execute_non_select(
+				statement as unknown as Gda6.Statement,
+				params as unknown as Gda6.Set | null,
+			);
+			return [rows, row as unknown as Gda5.Set | null];
+		});
+	}
+
 	public async init(): Promise<void> {
 		await open_async(this._connection);
 		this.ext.logger.info('Opened database connection');
 
-		// Version table
-		const [versionTableStmt] = this._connection.parse_sql_string(`
-			CREATE TABLE IF NOT EXISTS 'clipboard_version' (
-				'id'      integer PRIMARY KEY CHECK (id = 1),
-				'version' integer
-			)`);
-		await async_statement_execute_non_select(this._Gda, this._connection, versionTableStmt, this._cancellable);
+		await this.execute(SQL.createVersionTable);
 
-		// Get current schema version
-		// SELECT (version) FROM 'clipboard_version'
-		const builder1 = new this._Gda.SqlBuilder({ stmt_type: this._Gda.SqlStatementType.SELECT });
-		builder1.select_add_target('clipboard_version', null);
-		builder1.select_add_field('version', null, null);
-		const versionStmt = builder1.get_statement();
-
-		const versionResult = await async_statement_execute_select<{ version: number }>(
-			this._Gda,
-			this._connection,
-			versionStmt,
-			this._cancellable,
+		let version = await this.select<{ version: number }, number | null>(SQL.selectVersion, {}, (iter) =>
+			iter.move_next() ? iter.get_value_for_field('version') : null,
 		);
-
-		let version = 0;
-		if (versionResult.get_n_rows() > 0) {
-			// Get version
-			const versionIter = versionResult.create_iter();
-			versionIter.move_next();
-			version = versionIter.get_value_for_field('version');
-		} else {
-			// Insert default version
-			const [addVersionStmt] = this._connection.parse_sql_string(
-				`INSERT OR IGNORE INTO clipboard_version (id, version) VALUES (1, 0)`,
-			);
-			await async_statement_execute_non_select(this._Gda, this._connection, addVersionStmt, this._cancellable);
+		if (version === null) {
+			version = 0;
+			await this.execute(SQL.insertVersion);
 		}
 
-		// Run migrations based on version
-		switch (version) {
-			case 0: {
-				// Create table
-				const [stmt] = this._connection.parse_sql_string(`
-					CREATE TABLE IF NOT EXISTS 'clipboard' (
-						'id'       integer   NOT NULL UNIQUE PRIMARY KEY AUTOINCREMENT,
-						'type'     text      NOT NULL,
-						'content'  text      NOT NULL,
-						'pinned'   boolean   NOT NULL,
-						'tag'      text,
-						'datetime' timestamp NOT NULL,
-						'metadata' text,
-						UNIQUE ('type', 'content')
-					);
-				`);
-				await async_statement_execute_non_select(this._Gda, this._connection, stmt, this._cancellable);
+		if (version === DATABASE_VERSION) return;
+
+		await this.execute(SQL.begin);
+		try {
+			switch (version) {
+				case 0:
+					await this.execute(SQL.createTable);
+				/* falls through */
+				case 1:
+					await this.addColumn(SQL.addTitle);
+				/* falls through */
+				case 2:
+					await this.addColumn(SQL.addLiteral);
+					await this.execute(SQL.setAsideDoubled);
+					await this.execute(SQL.keepCopiesPins);
+					await this.execute(SQL.deleteCopies);
+					await this.execute(SQL.restoreHalved);
+					await this.execute(SQL.deleteLeftCopies);
 			}
-			/* falls through */
-			case 1: {
-				try {
-					// Add title column
-					const [addColumnStmt] = this._connection.parse_sql_string(
-						`ALTER TABLE 'clipboard' ADD COLUMN 'title' text;`,
-					);
-					await async_statement_execute_non_select(
-						this._Gda,
-						this._connection,
-						addColumnStmt,
-						this._cancellable,
-					);
-				} catch {
-					// Ignore
-				}
-			}
+			await this.execute(SQL.updateVersion, { version: DATABASE_VERSION });
+			await this.execute(SQL.commit);
+		} catch (e) {
+			await this.execute(SQL.rollback);
+			throw e;
 		}
 
-		// Update to current version
-		if (version !== DATABASE_VERSION) {
-			// UPDATE 'version' SET version=DATABASE_VERSION
-			const builder2 = new this._Gda.SqlBuilder({ stmt_type: this._Gda.SqlStatementType.UPDATE });
-			builder2.set_table('clipboard_version');
-			builder2.add_field_value_id(builder2.add_id('version'), add_expr_value(builder2, DATABASE_VERSION));
-			const setVersionStmt = builder2.get_statement();
-			await async_statement_execute_non_select(this._Gda, this._connection, setVersionStmt, this._cancellable);
+		this.ext.logger.log(`Migrated database version from ${version} to ${DATABASE_VERSION}.`);
+	}
 
-			this.ext.logger.log(`Migrated database version from ${version} to ${DATABASE_VERSION}.`);
+	/** Adds a column, unless an earlier run of the same migration did */
+	private async addColumn(sql: string): Promise<void> {
+		try {
+			await this.execute(sql);
+		} catch (e) {
+			if (!String(e).includes('duplicate column')) throw e;
 		}
 	}
 
@@ -356,37 +376,10 @@ export class GdaDatabase implements Database {
 				return [];
 			}
 
-			// SELECT id FROM table (WHERE NOT (pinned == true OR tag IS NOT NULL))?
-			const [selectBuilder, where] = this.selectToDeleteBuilder(history === ClipboardHistory.KeepPinnedAndTagged);
-
-			const selectStmt = selectBuilder.get_statement();
-			const datamodel = await async_statement_execute_select<ClipboardEntry>(
-				this._Gda,
-				this._connection,
-				selectStmt,
-				this._cancellable,
-			);
-
-			const deleted: number[] = [];
-			const iter = datamodel.create_iter();
-			while (iter.move_next()) {
-				deleted.push(iter.get_value_for_field('id'));
-			}
-
-			// Only delete if there are entries to delete
+			const keep = history === ClipboardHistory.KeepPinnedAndTagged;
+			const deleted = await this.select(keep ? SQL.selectUnprotected : SQL.selectAll, {}, ids);
 			if (deleted.length > 0) {
-				// DELETE FROM table (WHERE ...)? RETURNING id;
-				const deleteBuilder = new this._Gda.SqlBuilder({ stmt_type: this._Gda.SqlStatementType.DELETE });
-				deleteBuilder.set_table('clipboard');
-
-				if (where) {
-					deleteBuilder.set_where(
-						deleteBuilder.import_expression_from_builder(selectBuilder as Gda.SqlBuilder, where),
-					);
-				}
-
-				const deleteStmt = deleteBuilder.get_statement();
-				await async_statement_execute_non_select(this._Gda, this._connection, deleteStmt, this._cancellable);
+				await this.execute(keep ? SQL.deleteUnprotected : SQL.deleteAll);
 			}
 
 			return deleted;
@@ -400,73 +393,13 @@ export class GdaDatabase implements Database {
 	public close(): Promise<void> {
 		this._connection.close();
 		this._cancellable.cancel();
+		this._statements.clear();
 		return Promise.resolve();
 	}
 
 	public async entries(): Promise<ClipboardEntry[]> {
 		try {
-			// SELECT * FROM clipboard
-			const builder = new this._Gda.SqlBuilder({ stmt_type: this._Gda.SqlStatementType.SELECT });
-			builder.select_add_target('clipboard', null);
-			builder.select_add_field('id', null, null);
-			builder.select_add_field('type', null, null);
-			builder.select_add_field('content', null, null);
-			builder.select_add_field('pinned', null, null);
-			builder.select_add_field('tag', null, null);
-			const datetimeId = builder.select_add_field('datetime', null, null);
-			builder.select_add_field('metadata', null, null);
-			builder.select_add_field('title', null, null);
-			builder.select_order_by(datetimeId, false, null);
-
-			const stmt = builder.get_statement();
-			const dataModel = await async_statement_execute_select<ClipboardEntry>(
-				this._Gda,
-				this._connection,
-				stmt,
-				this._cancellable,
-			);
-
-			const entries: ClipboardEntry[] = [];
-			const iter = dataModel.create_iter();
-			while (iter.move_next()) {
-				const id = iter.get_value_for_field('id');
-				const type = iter.get_value_for_field('type');
-				const content = unescapeContent(iter.get_value_for_field('content'));
-				const pinned = iter.get_value_for_field('pinned');
-				const tag = iter.get_value_for_field('tag');
-				let datetime = iter.get_value_for_field('datetime');
-				const metadata = iter.get_value_for_field('metadata') as string | null;
-				const title = (iter.get_value_for_field('title') as string | null) ?? '';
-
-				if ('Timestamp' in this._Gda && datetime instanceof this._Gda.Timestamp) {
-					const timezone = GLib.TimeZone.new_offset(datetime.timezone);
-					datetime = GLib.DateTime.new(
-						timezone,
-						datetime.year,
-						datetime.month,
-						datetime.day,
-						datetime.hour,
-						datetime.minute,
-						datetime.second,
-					);
-				}
-
-				let metadataObj: Metadata | null = null;
-				if (metadata) {
-					try {
-						const json = JSON.parse(metadata) as object | null;
-						if (json) {
-							metadataObj = json as Metadata;
-						}
-					} catch {
-						this.ext.logger.error('Failed to parse metadata');
-					}
-				}
-
-				entries.push(new ClipboardEntry(id, type, content, pinned, tag, datetime, metadataObj, title));
-			}
-
-			return entries;
+			return await this.select<Row, ClipboardEntry[]>(SQL.entries, {}, (iter) => this.readEntries(iter));
 		} catch (e) {
 			this.ext.logger.error('Failed to get clipboard entries', e);
 		}
@@ -474,46 +407,55 @@ export class GdaDatabase implements Database {
 		return [];
 	}
 
-	public async selectConflict(entry: ClipboardEntry | { type: ItemType; content: string }): Promise<number | null> {
-		try {
-			// SELECT id FROM table WHERE type == entry.type AND content == entry.content LIMIT 1
-			const builder = new this._Gda.SqlBuilder({ stmt_type: this._Gda.SqlStatementType.SELECT });
-			builder.select_add_target('clipboard', null);
-			builder.select_add_field('id', null, null);
-			builder.set_where(
-				builder.add_cond(
-					this._Gda.SqlOperatorType.AND,
-					builder.add_cond(
-						this._Gda.SqlOperatorType.EQ,
-						builder.add_id('type'),
-						add_expr_value(builder, entry.type),
-						0,
-					),
-					builder.add_cond(
-						this._Gda.SqlOperatorType.EQ,
-						builder.add_id('content'),
-						add_expr_value(builder, entry.content),
-						0,
-					),
-					0,
-				),
-			);
-			builder.select_set_limit(add_expr_value(builder, 1), add_expr_value(builder, 0));
+	private readEntries(iter: DataModelIter<Row>): ClipboardEntry[] {
+		const entries: ClipboardEntry[] = [];
+		while (iter.move_next()) {
+			const id = iter.get_value_for_field('id');
+			const type = iter.get_value_for_field('type');
+			const content = iter.get_value_for_field('content');
+			const pinned = iter.get_value_for_field('pinned');
+			const tag = iter.get_value_for_field('tag');
+			let datetime = iter.get_value_for_field('datetime');
+			const metadata = iter.get_value_for_field('metadata');
+			const title = iter.get_value_for_field('title') ?? '';
 
-			// Get id
-			const stmt = builder.get_statement();
-			const datamodel = await async_statement_execute_select<ClipboardEntry>(
-				this._Gda,
-				this._connection,
-				stmt,
-				this._cancellable,
-			);
-			const iter = datamodel.create_iter();
-			if (iter.move_next()) {
-				return iter.get_value_for_field('id');
+			if ('Timestamp' in this._Gda && datetime instanceof this._Gda.Timestamp) {
+				const timezone = GLib.TimeZone.new_offset(datetime.timezone);
+				datetime = GLib.DateTime.new(
+					timezone,
+					datetime.year,
+					datetime.month,
+					datetime.day,
+					datetime.hour,
+					datetime.minute,
+					datetime.second,
+				);
 			}
 
-			return null;
+			let metadataObj: Metadata | null = null;
+			if (metadata) {
+				try {
+					const json = JSON.parse(metadata) as object | null;
+					if (json) {
+						metadataObj = json as Metadata;
+					}
+				} catch {
+					this.ext.logger.error('Failed to parse metadata');
+				}
+			}
+
+			entries.push(
+				new ClipboardEntry(id, type, content, pinned, tag, datetime as GLib.DateTime, metadataObj, title),
+			);
+		}
+
+		return entries;
+	}
+
+	public async selectConflict(entry: ClipboardEntry | { type: ItemType; content: string }): Promise<number | null> {
+		try {
+			const [id] = await this.select(SQL.conflict, { type: entry.type, content: entry.content }, ids);
+			return id ?? null;
 		} catch (e) {
 			this.ext.logger.error('Failed to select conflicting entry', e);
 		}
@@ -521,35 +463,21 @@ export class GdaDatabase implements Database {
 		return null;
 	}
 
-	/// Note: content will be inserted incorrectly into the database since libgda escapes sqlite incorrectly
 	public async insert(
 		type: ItemType,
 		content: string,
 		metadata: Metadata | null = null,
 	): Promise<ClipboardEntry | null> {
 		try {
-			// INSERT INTO table (type, content, pinned, tag, datetime, metadata)
-			// VALUES (entry.type, entry.content, entry.pinned, entry.tag, entry.datetime, entry.metadata)
-			const builder = new this._Gda.SqlBuilder({
-				stmt_type: this._Gda.SqlStatementType.INSERT,
-			}) as SqlBuilder<ClipboardEntry>;
-			builder.set_table('clipboard');
-			builder.add_field_value_as_gvalue('type', type);
-			// NOTE: content will be inserted incorrectly
-			builder.add_field_value_as_gvalue('content', content);
-			builder.add_field_value_as_gvalue('pinned', false);
 			const datetime = GLib.DateTime.new_now_utc();
-			builder.add_field_value_as_gvalue('datetime', convert_datetime(datetime));
-			if (metadata) builder.add_field_value_as_gvalue('metadata', JSON.stringify(metadata));
-
-			// Execute
-			const stmt = builder.get_statement();
-			const [, row] = await async_statement_execute_non_select(
-				this._Gda,
-				this._connection,
-				stmt,
-				this._cancellable,
-			);
+			const values = {
+				type,
+				content,
+				pinned: false,
+				datetime: convert_datetime(datetime),
+				metadata: metadata ? JSON.stringify(metadata) : null,
+			};
+			const [, row] = await this.execute(SQL.insert, values, true);
 			const id = row?.get_nth_holder(0).get_value() as unknown as number;
 			if (id == null) return null;
 
@@ -561,41 +489,15 @@ export class GdaDatabase implements Database {
 		return null;
 	}
 
-	public async updateProperty<K extends Exclude<keyof ClipboardEntry, keyof GObject.Object | 'id'>>(
-		entry: ClipboardEntry,
-		property: K,
-	): Promise<number> {
+	public async updateProperty<K extends Property>(entry: ClipboardEntry, property: K): Promise<number> {
 		try {
-			let value = entry[property] ?? 'NULL';
+			let value = (entry[property] as Value | undefined) ?? null;
 			if (property === 'metadata') value = JSON.stringify(entry['metadata']);
 			else if (property === 'datetime') value = convert_datetime(entry['datetime']);
 
-			// UPDATE table
-			// SET property = entry.property
-			// WHERE id == entry.id
-			const builder = new this._Gda.SqlBuilder({
-				stmt_type: this._Gda.SqlStatementType.UPDATE,
-			}) as SqlBuilder<ClipboardEntry>;
-			builder.set_table('clipboard');
-			builder.add_field_value_as_gvalue(property, value);
-			builder.set_where(
-				builder.add_cond(
-					this._Gda.SqlOperatorType.EQ,
-					builder.add_id('id'),
-					add_expr_value(builder, entry.id),
-					0,
-				),
-			);
-
-			// Escape the null value since the bindings for Gda5 do not support Gda.Null
-			const stmt = unescape_sql(this._connection, builder);
-
-			const [rows] = await async_statement_execute_non_select(
-				this._Gda,
-				this._connection,
-				stmt,
-				this._cancellable,
-			);
+			const type = property === 'pinned' ? 'boolean' : 'string';
+			const sql = `UPDATE clipboard SET ${property} = ##value::${type}::null WHERE id = ##id::gint`;
+			const [rows] = await this.execute(sql, { value, id: entry.id });
 			if (rows !== -1 || (property !== 'type' && property !== 'content')) {
 				return -1; // success
 			}
@@ -612,28 +514,7 @@ export class GdaDatabase implements Database {
 
 	public async delete(entry: ClipboardEntry): Promise<boolean> {
 		try {
-			// DELETE FROM table WHERE id == entry.id
-			const builder = new this._Gda.SqlBuilder({
-				stmt_type: this._Gda.SqlStatementType.DELETE,
-			}) as SqlBuilder<ClipboardEntry>;
-			builder.set_table('clipboard');
-			builder.set_where(
-				builder.add_cond(
-					this._Gda.SqlOperatorType.EQ,
-					builder.add_id('id'),
-					add_expr_value(builder, entry.id),
-					0,
-				),
-			);
-
-			const stmt = builder.get_statement();
-			const [result] = await async_statement_execute_non_select(
-				this._Gda,
-				this._connection,
-				stmt,
-				this._cancellable,
-			);
-
+			const [result] = await this.execute(SQL.delete, { id: entry.id });
 			return result > 0;
 		} catch (e) {
 			this.ext.logger.error(`Failed to delete entry ${entry.id}`, e);
@@ -644,126 +525,23 @@ export class GdaDatabase implements Database {
 
 	public async deleteOldest(offset: number, olderThanMinutes: number): Promise<number[]> {
 		try {
-			// WITH select1 AS (...) (SELECT id FROM select1) UNION (select2)
-			const selectBuilder = new this._Gda.SqlBuilder({
-				stmt_type: this._Gda.SqlStatementType.COMPOUND,
-			}) as SqlBuilder<ClipboardEntry>;
-			selectBuilder.compound_set_type(this._Gda.SqlStatementCompoundType.UNION);
+			const deleted =
+				olderThanMinutes > 0
+					? await this.select(SQL.selectOldest, { offset, age: `-${olderThanMinutes} minutes` }, ids)
+					: await this.select(SQL.selectBeyondLength, { offset }, ids);
 
-			// SELECT id FROM table WHERE NOT (pinned == true OR tag IS NOT NULL) ORDER BY datetime LIMIT -1 OFFSET offset
-			const [select1Builder] = this.selectToDeleteBuilder();
-			select1Builder.select_order_by(select1Builder.add_id('datetime'), false, null);
-			select1Builder.select_set_limit(add_expr_value(select1Builder, -1), add_expr_value(select1Builder, offset));
-
-			// SELECT id FROM table WHERE NOT (pinned == true OR tag IS NOT NULL) AND datetime < DATETIME('now', '-n minutes')
-			let selectStmt: Gda.Statement;
-			if (olderThanMinutes > 0) {
-				// Workaround for ORDER BY not working inside compound selector and add_subselect not being exposed in Gda 5.0
-				const workAroundBuilder = new this._Gda.SqlBuilder({ stmt_type: this._Gda.SqlStatementType.SELECT });
-				workAroundBuilder.select_add_field('id', null, null);
-				workAroundBuilder.select_add_target('select1', null);
-				selectBuilder.compound_add_sub_select_from_builder(workAroundBuilder);
-
-				const [select2Builder] = this.selectToDeleteBuilder(true, olderThanMinutes);
-				selectBuilder.compound_add_sub_select_from_builder(select2Builder as Gda.SqlBuilder);
-
-				// SELECT id FROM (SELECT id FROM table WHERE ...)
-				const select1Sql = this._connection.statement_to_sql(select1Builder.get_statement(), null, null)[0];
-				const selectSql = this._connection.statement_to_sql(selectBuilder.get_statement(), null, null)[0];
-				selectStmt = this._connection.parse_sql_string(selectSql.replace('select1', `(${select1Sql})`))[0];
-			} else {
-				// Ignore compound selector
-				selectStmt = select1Builder.get_statement();
+			// Only the rows selected: a DELETE with the same WHERE would also take, unreported, a row that a copy pushed
+			// beyond the history length meanwhile, and its item would stay in the dialog.
+			const results = await Promise.allSettled(deleted.map((id) => this.execute(SQL.delete, { id })));
+			for (const result of results) {
+				if (result.status === 'rejected') this.ext.logger.error('Failed to delete an old entry', result.reason);
 			}
 
-			// Run select
-			const datamodel = await async_statement_execute_select<ClipboardEntry>(
-				this._Gda,
-				this._connection,
-				selectStmt,
-				this._cancellable,
-			);
-
-			// DELETE FROM table WHERE id IN (select)
-			// add_subselect is not exposed as a javascript binding in Gda 5.0
-			const selectSql = this._connection.statement_to_sql(selectStmt, selectStmt.get_parameters()[1], null)[0];
-			const [deleteStmt] = this._connection.parse_sql_string(`DELETE FROM clipboard WHERE id IN (${selectSql})`);
-			const [rows] = await async_statement_execute_non_select(
-				this._Gda,
-				this._connection,
-				deleteStmt,
-				this._cancellable,
-			);
-
-			// Get ids
-			const deleted: number[] = [];
-			if (rows > 0) {
-				const iter = datamodel.create_iter();
-				while (iter.move_next()) {
-					deleted.push(iter.get_value_for_field('id'));
-				}
-			}
-
-			return deleted;
+			return deleted.filter((_, i) => results[i]!.status === 'fulfilled');
 		} catch (e) {
 			this.ext.logger.error('Failed to delete oldest entries', e);
 		}
 
 		return [];
-	}
-
-	private selectToDeleteBuilder(
-		includeWhere: boolean = true,
-		olderThanMinutes: number = 0,
-	): [SqlBuilder<ClipboardEntry>, Gda.SqlBuilderId | null] {
-		// SELECT id FROM table (WHERE NOT (pinned == true OR tag IS NOT NULL) (AND datetime < DATETIME('now', '-n minutes'))?)?
-		const builder = new this._Gda.SqlBuilder({
-			stmt_type: this._Gda.SqlStatementType.SELECT,
-		}) as SqlBuilder<ClipboardEntry>;
-		builder.select_add_field('id', null, null);
-		builder.select_add_target('clipboard', null);
-
-		let where = null;
-		if (includeWhere) {
-			// WHERE NOT (pinned == true OR tag IS NOT NULL)
-			where = builder.add_cond(
-				this._Gda.SqlOperatorType.NOT,
-				builder.add_cond(
-					this._Gda.SqlOperatorType.OR,
-					builder.add_cond(
-						this._Gda.SqlOperatorType.EQ,
-						builder.add_id('pinned'),
-						add_expr_value(builder, true),
-						0,
-					),
-					builder.add_cond(this._Gda.SqlOperatorType.ISNOTNULL, builder.add_id('tag'), 0, 0),
-					0,
-				),
-				0,
-				0,
-			);
-
-			// AND datetime < DATETIME('now', '-n minutes')
-			if (olderThanMinutes > 0) {
-				where = builder.add_cond(
-					this._Gda.SqlOperatorType.AND,
-					where,
-					builder.add_cond(
-						this._Gda.SqlOperatorType.LT,
-						builder.add_id('datetime'),
-						builder.add_function('DATETIME', [
-							add_expr_value(builder, 'now'),
-							add_expr_value(builder, `-${olderThanMinutes} minutes`),
-						]),
-						0,
-					),
-					0,
-				);
-			}
-
-			builder.set_where(where);
-		}
-
-		return [builder, where];
 	}
 }
