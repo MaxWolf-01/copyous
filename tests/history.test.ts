@@ -232,6 +232,31 @@ test('a history a version 2 build wrote to after this one reads back as it was c
 	);
 });
 
+test(
+	'a copy a version 2 build stored, pinned and tagged, passes its pin and tag to the entry it copies',
+	{ skip },
+	() => {
+		inScratch((db) => {
+			run(db, [{ insert: { type: 'Text', content: 'C:\\Users' } }]);
+			const sqlite = new DatabaseSync(db);
+			sqlite.exec('UPDATE clipboard_version SET version = 2');
+			sqlite
+				.prepare(
+					`INSERT INTO clipboard (type, content, pinned, tag, datetime) VALUES ('Text', ?, 1, 'red', '2026-01-01 00:00:00')`,
+				)
+				.run('C:\\\\Users');
+			sqlite.close();
+
+			const { entries, errors } = run(db, []);
+			assert.deepEqual(errors, []);
+			assert.deepEqual(
+				entries.map(({ content, pinned, tag }) => ({ content, pinned, tag })),
+				[{ content: 'C:\\Users', pinned: true, tag: 'red' }],
+			);
+		});
+	},
+);
+
 test('any text is stored as it was copied, tagged and untagged, and recognized when copied again', { skip }, () => {
 	fc.assert(
 		fc.property(fc.uniqueArray(text, { minLength: 1, maxLength: 8 }), (texts) =>

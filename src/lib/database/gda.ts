@@ -15,6 +15,8 @@ const DATABASE_VERSION = 3;
 // Never write a value into the SQL text: libgda stores it with every backslash doubled, and holds native memory in
 // proportion to it. Values are bound to the ##name::type parameters of statements parsed once per connection.
 const UNPROTECTED = 'NOT (pinned OR tag IS NOT NULL)';
+const COPY_OF = `dup.literal IS NULL AND dup.type = '~' || clipboard.type
+	AND substr(dup.content, length(dup.id) + 2) = clipboard.content`;
 const halved = (column: string) => `replace(${column}, char(92) || char(92), char(92))`;
 const BEYOND_LENGTH = `SELECT id FROM clipboard WHERE ${UNPROTECTED} ORDER BY datetime DESC LIMIT -1 OFFSET ##offset::gint`;
 const OLDEST = `SELECT id FROM clipboard WHERE ${UNPROTECTED}
@@ -40,13 +42,19 @@ const SQL = {
 	)`,
 	addTitle: `ALTER TABLE 'clipboard' ADD COLUMN 'title' text`,
 	// Set on every row stored as it was copied. A row without it was stored by a build before version 3, which
-	// doubles every backslash, maybe after this one ran: such a build sets the version back to 2.
+	// doubles every backslash, maybe after this one ran: such a build sets the version back to 2. A text such a build
+	// edits in a row stored with the column set stays doubled.
 	addLiteral: `ALTER TABLE 'clipboard' ADD COLUMN 'literal' boolean`,
 	// Halving the backslashes of the rows without it, in three steps, since two contents that differ only in how
 	// many backslashes they have would collide halfway: each first gets a type and content no other row can have.
-	// A row that halves into an entry already stored is a copy of it, and goes. char(92) is a backslash.
+	// A row that halves into an entry already stored is a copy of it, and goes, its pin and tag passed on to that
+	// entry. char(92) is a backslash.
 	setAsideDoubled: `UPDATE clipboard SET type = '~' || type, content = id || ':' || ${halved('content')}
 		WHERE literal IS NULL`,
+	keepCopiesPins: `UPDATE clipboard SET
+		pinned = pinned OR coalesce((SELECT max(dup.pinned) FROM clipboard AS dup WHERE ${COPY_OF}), 0),
+		tag = coalesce(tag, (SELECT max(dup.tag) FROM clipboard AS dup WHERE ${COPY_OF}))
+		WHERE literal`,
 	deleteCopies: `DELETE FROM clipboard WHERE literal IS NULL AND substr(content, length(id) + 2) IN
 		(SELECT kept.content FROM clipboard AS kept WHERE kept.literal AND '~' || kept.type = clipboard.type)`,
 	restoreHalved: `UPDATE OR IGNORE clipboard SET
@@ -380,6 +388,7 @@ export class GdaDatabase implements Database {
 				case 2:
 					await this.addColumn(SQL.addLiteral);
 					await this.execute(SQL.setAsideDoubled);
+					await this.execute(SQL.keepCopiesPins);
 					await this.execute(SQL.deleteCopies);
 					await this.execute(SQL.restoreHalved);
 					await this.execute(SQL.deleteLeftCopies);

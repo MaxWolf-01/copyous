@@ -1,13 +1,15 @@
 // PopupMenuBase.addMenuItem() connects a menu and each section or submenu in it to one another, and the shell's signal
 // tracker keeps those connections until they are disconnected. Neither end is an actor, so destroying them disconnects
-// nothing: the tracker keeps the destroyed menu alive, with every actor and texture in it. A menu whose actor lives in
-// uiGroup is not destroyed with the widget that opens it either, so that widget destroys it on its 'destroy' signal:
-// an override of destroy() does not run when a parent destroys the widget.
+// nothing: the tracker keeps the destroyed menu alive, with every actor and texture in it.
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 type MenuItem = PopupMenu.PopupBaseMenuItem | PopupMenu.PopupMenuSection;
 
-/** Destroys a menu, sections and submenus included */
+/**
+ * Destroys a menu, sections and submenus included. A menu whose actor lives in uiGroup is not destroyed with the
+ * widget that opens it, so that widget calls this on its 'destroy' signal: an override of destroy() does not run when
+ * a parent destroys the widget.
+ */
 export function destroyMenu(menu: PopupMenu.PopupMenuBase): void {
 	menu._getMenuItems().forEach((item) => untrack(menu, item));
 	menu.destroy();
