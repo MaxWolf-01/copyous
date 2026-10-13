@@ -274,9 +274,21 @@ async function execute_non_select(
 	});
 }
 
-function ids(model: DataModel<{ id: number }>): number[] {
+/**
+ * Reads a result and disposes of it. A result keeps its statement alive until it is finalized, which GJS leaves to the
+ * garbage collector, and a connection closed while one is alive never closes its SQLite database: every disable would
+ * keep one, its page cache included. Only the result: GJS crashes finalizing a disposed iterator or GdaSet.
+ */
+function read<T, R>(model: DataModel<T>, rows: (iter: DataModelIter<T>) => R): R {
+	try {
+		return rows(model.create_iter());
+	} finally {
+		model.run_dispose();
+	}
+}
+
+function ids(iter: DataModelIter<{ id: number }>): number[] {
 	const result: number[] = [];
-	const iter = model.create_iter();
 	while (iter.move_next()) {
 		result.push(iter.get_value_for_field('id'));
 	}
@@ -329,8 +341,11 @@ export class GdaDatabase implements Database {
 		return prepared;
 	}
 
-	private select<T>(sql: string, values: Values = {}): Promise<DataModel<T>> {
-		return execute_select<T>(this._Gda, this._connection, this.prepared(sql), values, this._cancellable);
+	private async select<T, R>(sql: string, values: Values, rows: (iter: DataModelIter<T>) => R): Promise<R> {
+		return read(
+			await execute_select<T>(this._Gda, this._connection, this.prepared(sql), values, this._cancellable),
+			rows,
+		);
 	}
 
 	private execute(sql: string, values: Values = {}, lastRow: boolean = false) {
@@ -343,13 +358,11 @@ export class GdaDatabase implements Database {
 
 		await this.execute(SQL.createVersionTable);
 
-		const versionResult = await this.select<{ version: number }>(SQL.selectVersion);
-		let version = 0;
-		if (versionResult.get_n_rows() > 0) {
-			const versionIter = versionResult.create_iter();
-			versionIter.move_next();
-			version = versionIter.get_value_for_field('version');
-		} else {
+		let version = await this.select<{ version: number }, number | null>(SQL.selectVersion, {}, (iter) =>
+			iter.move_next() ? iter.get_value_for_field('version') : null,
+		);
+		if (version === null) {
+			version = 0;
 			await this.execute(SQL.insertVersion);
 		}
 
@@ -397,7 +410,7 @@ export class GdaDatabase implements Database {
 			}
 
 			const keep = history === ClipboardHistory.KeepPinnedAndTagged;
-			const deleted = ids(await this.select(keep ? SQL.selectUnprotected : SQL.selectAll));
+			const deleted = await this.select(keep ? SQL.selectUnprotected : SQL.selectAll, {}, ids);
 			if (deleted.length > 0) {
 				await this.execute(keep ? SQL.deleteUnprotected : SQL.deleteAll);
 			}
@@ -419,51 +432,7 @@ export class GdaDatabase implements Database {
 
 	public async entries(): Promise<ClipboardEntry[]> {
 		try {
-			const dataModel = await this.select<Row>(SQL.entries);
-
-			const entries: ClipboardEntry[] = [];
-			const iter = dataModel.create_iter();
-			while (iter.move_next()) {
-				const id = iter.get_value_for_field('id');
-				const type = iter.get_value_for_field('type');
-				const content = iter.get_value_for_field('content');
-				const pinned = iter.get_value_for_field('pinned');
-				const tag = iter.get_value_for_field('tag');
-				let datetime = iter.get_value_for_field('datetime');
-				const metadata = iter.get_value_for_field('metadata');
-				const title = iter.get_value_for_field('title') ?? '';
-
-				if ('Timestamp' in this._Gda && datetime instanceof this._Gda.Timestamp) {
-					const timezone = GLib.TimeZone.new_offset(datetime.timezone);
-					datetime = GLib.DateTime.new(
-						timezone,
-						datetime.year,
-						datetime.month,
-						datetime.day,
-						datetime.hour,
-						datetime.minute,
-						datetime.second,
-					);
-				}
-
-				let metadataObj: Metadata | null = null;
-				if (metadata) {
-					try {
-						const json = JSON.parse(metadata) as object | null;
-						if (json) {
-							metadataObj = json as Metadata;
-						}
-					} catch {
-						this.ext.logger.error('Failed to parse metadata');
-					}
-				}
-
-				entries.push(
-					new ClipboardEntry(id, type, content, pinned, tag, datetime as GLib.DateTime, metadataObj, title),
-				);
-			}
-
-			return entries;
+			return await this.select<Row, ClipboardEntry[]>(SQL.entries, {}, (iter) => this.readEntries(iter));
 		} catch (e) {
 			this.ext.logger.error('Failed to get clipboard entries', e);
 		}
@@ -471,9 +440,54 @@ export class GdaDatabase implements Database {
 		return [];
 	}
 
+	private readEntries(iter: DataModelIter<Row>): ClipboardEntry[] {
+		const entries: ClipboardEntry[] = [];
+		while (iter.move_next()) {
+			const id = iter.get_value_for_field('id');
+			const type = iter.get_value_for_field('type');
+			const content = iter.get_value_for_field('content');
+			const pinned = iter.get_value_for_field('pinned');
+			const tag = iter.get_value_for_field('tag');
+			let datetime = iter.get_value_for_field('datetime');
+			const metadata = iter.get_value_for_field('metadata');
+			const title = iter.get_value_for_field('title') ?? '';
+
+			if ('Timestamp' in this._Gda && datetime instanceof this._Gda.Timestamp) {
+				const timezone = GLib.TimeZone.new_offset(datetime.timezone);
+				datetime = GLib.DateTime.new(
+					timezone,
+					datetime.year,
+					datetime.month,
+					datetime.day,
+					datetime.hour,
+					datetime.minute,
+					datetime.second,
+				);
+			}
+
+			let metadataObj: Metadata | null = null;
+			if (metadata) {
+				try {
+					const json = JSON.parse(metadata) as object | null;
+					if (json) {
+						metadataObj = json as Metadata;
+					}
+				} catch {
+					this.ext.logger.error('Failed to parse metadata');
+				}
+			}
+
+			entries.push(
+				new ClipboardEntry(id, type, content, pinned, tag, datetime as GLib.DateTime, metadataObj, title),
+			);
+		}
+
+		return entries;
+	}
+
 	public async selectConflict(entry: ClipboardEntry | { type: ItemType; content: string }): Promise<number | null> {
 		try {
-			const [id] = ids(await this.select(SQL.conflict, { type: entry.type, content: entry.content }));
+			const [id] = await this.select(SQL.conflict, { type: entry.type, content: entry.content }, ids);
 			return id ?? null;
 		} catch (e) {
 			this.ext.logger.error('Failed to select conflicting entry', e);
@@ -544,8 +558,8 @@ export class GdaDatabase implements Database {
 		try {
 			const deleted =
 				olderThanMinutes > 0
-					? ids(await this.select(SQL.selectOldest, { offset, age: `-${olderThanMinutes} minutes` }))
-					: ids(await this.select(SQL.selectBeyondLength, { offset }));
+					? await this.select(SQL.selectOldest, { offset, age: `-${olderThanMinutes} minutes` }, ids)
+					: await this.select(SQL.selectBeyondLength, { offset }, ids);
 
 			// Each row selected, and no other. A DELETE with the same WHERE would also take a row that a copy pushed
 			// beyond the history length meanwhile, unreported, and its item would stay in the dialog.
