@@ -13,7 +13,8 @@ settings in settings.ini, and repeats one workload:
 - image: a 2880x1800 screenshot-like PNG is copied
 - toggle: Copyous is disabled and enabled again, as at every screen lock and unlock
 
-Copy workloads open and close the dialog once per round, so the items of new entries are built and drawn.
+Copy workloads open and close the dialog once per round, so the items of new entries are built and drawn
+(--no-open-dialog leaves it closed).
 
 A run warms up first, so the history reaches its length and every cache its working size, and then records the
 shell's memory after every round, after a forced garbage collection: anon (anonymous memory, resident plus swapped)
@@ -90,6 +91,8 @@ class Args:
     """Rounds before the first reading."""
     rounds: int = 8
     """Rounds read after the warm-up."""
+    open_dialog: bool = True
+    """Open and close the dialog after every round of copies."""
     events: dict[str, int] | None = None
     """Events per round, by workload. Default: text 25, code 25, image 6, toggle 4."""
     hljs: Path | None = Path.home() / ".local/share" / UUID / "highlight.min.js"
@@ -167,7 +170,7 @@ class Run:
             time.sleep(2.5)
 
     def end_round(self) -> None:
-        if self.copyous and self.workload != "toggle":
+        if self.copyous and self.workload != "toggle" and self.args.open_dialog:
             self.shell.copyous("Show")
             time.sleep(1.5)
             self.shell.copyous("Hide")
