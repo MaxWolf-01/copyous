@@ -1,0 +1,35 @@
+{
+ "what": "max's history database (~/.local/share/copyous@boerdereinar.dev/clipboard.db), copied, read with the build before the change (fork e700586) and, on a second copy, with this build, which migrates it to version 3; each entry is then looked up by type and content, as a copy of it again would be",
+ "build": "9c6310b",
+ "copies": [
+  {
+   "copy_taken": "2026-10-13T18:42",
+   "entries": 301,
+   "read_back_identical": 300,
+   "differences": [
+    {
+     "type": "Link",
+     "fields": [
+      "metadata"
+     ],
+     "before": "metadata unreadable (Failed to parse metadata)",
+     "after": "metadata read"
+    }
+   ],
+   "not_found_as_own_duplicate": {
+    "before": 0,
+    "after": 0
+   }
+  },
+  {
+   "copy_taken": "2026-10-13T20:45",
+   "entries": 301,
+   "read_back_identical": 301,
+   "differences": [],
+   "not_found_as_own_duplicate": {
+    "before": 0,
+    "after": 0
+   }
+  }
+ ]
+}
