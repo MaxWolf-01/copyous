@@ -239,6 +239,8 @@ export class SearchEntry extends St.Entry {
 
 		const menuManager = new PopupMenu.PopupMenuManager(this);
 		menuManager.addMenu(this._menu, 0);
+		// The menu lives in uiGroup, not in this entry, and is kept alive by the shell until destroyed
+		this.connect('destroy', () => this._menu.destroy());
 
 		this._menu.connect('tag-changed', (_menu: unknown, tag: Tag | null) => {
 			this.tag = tag;
@@ -459,12 +461,5 @@ export class SearchEntry extends St.Entry {
 			this.tag = null;
 			this.type = null;
 		}
-	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		this._menu.destroy();
-
-		super.destroy();
 	}
 }

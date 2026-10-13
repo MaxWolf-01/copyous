@@ -233,6 +233,8 @@ export class LanguageButton extends St.Button {
 		menuManager.addMenu(this._popupMenu, 0);
 
 		this._popupMenu.connectObject('language', (_obj: unknown, l: Language) => (this.language = l), this);
+		// The menu lives in uiGroup, not in this button, and is kept alive by the shell until destroyed
+		this.connect('destroy', () => this._popupMenu.destroy());
 	}
 
 	get language() {
@@ -246,11 +248,6 @@ export class LanguageButton extends St.Button {
 
 	override vfunc_clicked(_clicked_button: number) {
 		this._popupMenu.open(BoxPointer.PopupAnimation.FULL);
-	}
-
-	override destroy() {
-		this._popupMenu.destroy();
-		super.destroy();
 	}
 }
 
