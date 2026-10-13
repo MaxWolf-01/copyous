@@ -234,7 +234,7 @@ export class LanguageButton extends St.Button {
 		menuManager.addMenu(this._popupMenu, 0);
 
 		this._popupMenu.connectObject('language', (_obj: unknown, l: Language) => (this.language = l), this);
-		// The menu lives in uiGroup, not in this button, and is kept alive by the shell until destroyed
+		// See destroyMenu()
 		this.connect('destroy', () => destroyMenu(this._popupMenu));
 	}
 

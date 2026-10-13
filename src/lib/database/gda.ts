@@ -12,9 +12,10 @@ import { ClipboardEntry, Database, Metadata } from './database.js';
 
 const DATABASE_VERSION = 3;
 
-// Every value reaches SQLite bound to a parameter of a statement parsed once per connection. A value written into
-// the SQL text itself is stored by libgda with every backslash doubled, and costs native memory in proportion to it.
+// Never write a value into the SQL text: libgda stores it with every backslash doubled, and holds native memory in
+// proportion to it. Values are bound to the ##name::type parameters of statements parsed once per connection.
 const UNPROTECTED = 'NOT (pinned OR tag IS NOT NULL)';
+const halved = (column: string) => `replace(${column}, char(92) || char(92), char(92))`;
 const BEYOND_LENGTH = `SELECT id FROM clipboard WHERE ${UNPROTECTED} ORDER BY datetime DESC LIMIT -1 OFFSET ##offset::gint`;
 const OLDEST = `SELECT id FROM clipboard WHERE ${UNPROTECTED}
 	AND (id IN (${BEYOND_LENGTH}) OR datetime < DATETIME('now', ##age::string))`;
@@ -38,19 +39,28 @@ const SQL = {
 		UNIQUE ('type', 'content')
 	)`,
 	addTitle: `ALTER TABLE 'clipboard' ADD COLUMN 'title' text`,
-	// Before version 3 every text was stored with each backslash doubled; char(92) is a backslash
-	halveBackslashes: `UPDATE OR IGNORE clipboard SET
-		content = replace(content, char(92) || char(92), char(92)),
-		title = replace(title, char(92) || char(92), char(92)),
-		metadata = replace(metadata, char(92) || char(92), char(92))
-		WHERE instr(content, char(92)) > 0 OR instr(title, char(92)) > 0 OR instr(metadata, char(92)) > 0`,
+	// Set on every row stored as it was copied. A row without it was stored by a build before version 3, which
+	// doubles every backslash, maybe after this one ran: such a build sets the version back to 2.
+	addLiteral: `ALTER TABLE 'clipboard' ADD COLUMN 'literal' boolean`,
+	// Halving the backslashes of the rows without it, in three steps, since two contents that differ only in how
+	// many backslashes they have would collide halfway: each first gets a type and content no other row can have.
+	// A row that halves into an entry already stored is a copy of it, and goes. char(92) is a backslash.
+	setAsideDoubled: `UPDATE clipboard SET type = '~' || type, content = id || ':' || ${halved('content')}
+		WHERE literal IS NULL`,
+	deleteCopies: `DELETE FROM clipboard WHERE literal IS NULL AND substr(content, length(id) + 2) IN
+		(SELECT kept.content FROM clipboard AS kept WHERE kept.literal AND '~' || kept.type = clipboard.type)`,
+	restoreHalved: `UPDATE OR IGNORE clipboard SET
+		type = substr(type, 2), content = substr(content, length(id) + 2),
+		title = ${halved('title')}, metadata = ${halved('metadata')}, literal = 1
+		WHERE literal IS NULL`,
+	deleteLeftCopies: 'DELETE FROM clipboard WHERE literal IS NULL',
 	begin: 'BEGIN',
 	commit: 'COMMIT',
 	rollback: 'ROLLBACK',
 	entries: 'SELECT id, type, content, pinned, tag, datetime, metadata, title FROM clipboard ORDER BY datetime DESC',
 	conflict: 'SELECT id FROM clipboard WHERE type = ##type::string AND content = ##content::string LIMIT 1',
-	insert: `INSERT INTO clipboard (type, content, pinned, datetime, metadata)
-		VALUES (##type::string, ##content::string, ##pinned::boolean, ##datetime::string, ##metadata::string::null)`,
+	insert: `INSERT INTO clipboard (type, content, pinned, datetime, metadata, literal)
+		VALUES (##type::string, ##content::string, ##pinned::boolean, ##datetime::string, ##metadata::string::null, 1)`,
 	delete: 'DELETE FROM clipboard WHERE id = ##id::gint',
 	selectAll: 'SELECT id FROM clipboard',
 	deleteAll: 'DELETE FROM clipboard',
@@ -142,6 +152,7 @@ function bind(params: Gda5.Set | null, values: Values) {
 			empty.init(holder.get_g_type());
 			holder.set_value(empty);
 		} else {
+			// GJS converts the value to a GValue of the parameter's type
 			holder.set_value(value as unknown as GObject.Value);
 		}
 	}
@@ -174,6 +185,41 @@ function fetch_result(
 	});
 }
 
+/** Gda 5 runs statements on a thread of its own, and copies the bound values when one is queued */
+function queue(
+	Gda: typeof Gda5,
+	connection: Gda5.Connection,
+	[statement, params]: Prepared,
+	values: Values,
+	cancellable: Gio.Cancellable,
+	lastRow: boolean,
+): Promise<[GObject.Object, Gda5.Set | null]> {
+	bind(params, values);
+	const id = connection.async_statement_execute(
+		statement,
+		params,
+		Gda.StatementModelUsage.RANDOM_ACCESS,
+		null,
+		lastRow,
+	);
+	return fetch_result(connection, id, cancellable);
+}
+
+/** Gda 6 runs statements on the main thread; runs one in an idle callback */
+function on_idle<T>(run: () => T): Promise<T> {
+	return new Promise((resolve, reject) => {
+		GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+			try {
+				resolve(run());
+			} catch (error) {
+				reject(error as Error);
+			}
+
+			return GLib.SOURCE_REMOVE;
+		});
+	});
+}
+
 async function execute_select<T>(
 	Gda: typeof Gda5 | typeof Gda6,
 	connection: Gda5.Connection | Gda6.Connection,
@@ -182,36 +228,18 @@ async function execute_select<T>(
 	cancellable: Gio.Cancellable,
 ): Promise<DataModel<T>> {
 	if ('async_statement_execute' in connection) {
-		// Gda 5, which copies the bound values when the statement is queued
-		bind(params, values);
-		const id = connection.async_statement_execute(
-			statement,
-			params,
-			Gda.StatementModelUsage.RANDOM_ACCESS,
-			null,
-			false,
-		);
-		const [result] = await fetch_result(connection, id, cancellable);
+		const [result] = await queue(Gda as typeof Gda5, connection, [statement, params], values, cancellable, false);
 		if (!(result instanceof Gda.DataModel)) throw new Error('Statement is not a selection statement');
 		return result as unknown as DataModel<T>;
 	}
 
-	// Gda 6
-	return new Promise((resolve, reject) => {
-		GLib.idle_add(GLib.PRIORITY_HIGH, () => {
-			try {
-				bind(params, values);
-				const model = connection.statement_execute_select(
-					statement as unknown as Gda6.Statement,
-					params as unknown as Gda6.Set | null,
-				);
-				resolve(model as unknown as DataModel<T>);
-			} catch (error) {
-				reject(error as Error);
-			}
-
-			return GLib.SOURCE_REMOVE;
-		});
+	return on_idle(() => {
+		bind(params, values);
+		const model = connection.statement_execute_select(
+			statement as unknown as Gda6.Statement,
+			params as unknown as Gda6.Set | null,
+		);
+		return model as unknown as DataModel<T>;
 	});
 }
 
@@ -224,38 +252,25 @@ async function execute_non_select(
 	lastRow: boolean,
 ): Promise<[number, Gda5.Set | Gda6.Set | null]> {
 	if ('async_statement_execute' in connection) {
-		// Gda 5, which copies the bound values when the statement is queued
-		bind(params, values);
-		const id = connection.async_statement_execute(
-			statement,
-			params,
-			Gda.StatementModelUsage.RANDOM_ACCESS,
-			null,
+		const [result, row] = await queue(
+			Gda as typeof Gda5,
+			connection,
+			[statement, params],
+			values,
+			cancellable,
 			lastRow,
 		);
-		const [result, row] = await fetch_result(connection, id, cancellable);
 		if (!(result instanceof Gda.Set)) throw new Error('Statement is a selection statement');
 		const rows = result.get_holder_value('IMPACTED_ROWS') as number | null;
 		return [rows ?? -2, row];
 	}
 
-	// Gda 6
-	return new Promise((resolve, reject) => {
-		GLib.idle_add(GLib.PRIORITY_HIGH, () => {
-			try {
-				bind(params, values);
-				resolve(
-					connection.statement_execute_non_select(
-						statement as unknown as Gda6.Statement,
-						params as unknown as Gda6.Set | null,
-					),
-				);
-			} catch (error) {
-				reject(error as Error);
-			}
-
-			return GLib.SOURCE_REMOVE;
-		});
+	return on_idle(() => {
+		bind(params, values);
+		return connection.statement_execute_non_select(
+			statement as unknown as Gda6.Statement,
+			params as unknown as Gda6.Set | null,
+		);
 	});
 }
 
@@ -340,7 +355,6 @@ export class GdaDatabase implements Database {
 
 		if (version === DATABASE_VERSION) return;
 
-		// The new version is written in the same transaction, since halving the backslashes twice would corrupt them
 		await this.execute(SQL.begin);
 		try {
 			switch (version) {
@@ -348,14 +362,14 @@ export class GdaDatabase implements Database {
 					await this.execute(SQL.createTable);
 				/* falls through */
 				case 1:
-					try {
-						await this.execute(SQL.addTitle);
-					} catch {
-						// The column exists
-					}
+					await this.addColumn(SQL.addTitle);
 				/* falls through */
 				case 2:
-					await this.execute(SQL.halveBackslashes);
+					await this.addColumn(SQL.addLiteral);
+					await this.execute(SQL.setAsideDoubled);
+					await this.execute(SQL.deleteCopies);
+					await this.execute(SQL.restoreHalved);
+					await this.execute(SQL.deleteLeftCopies);
 			}
 			await this.execute(SQL.updateVersion, { version: DATABASE_VERSION });
 			await this.execute(SQL.commit);
@@ -365,6 +379,15 @@ export class GdaDatabase implements Database {
 		}
 
 		this.ext.logger.log(`Migrated database version from ${version} to ${DATABASE_VERSION}.`);
+	}
+
+	/** Adds a column, unless an earlier run of the same migration did */
+	private async addColumn(sql: string): Promise<void> {
+		try {
+			await this.execute(sql);
+		} catch (e) {
+			if (!String(e).includes('duplicate column')) throw e;
+		}
 	}
 
 	public async clear(history: ClipboardHistory): Promise<number[]> {
@@ -524,11 +547,14 @@ export class GdaDatabase implements Database {
 					? ids(await this.select(SQL.selectOldest, { offset, age: `-${olderThanMinutes} minutes` }))
 					: ids(await this.select(SQL.selectBeyondLength, { offset }));
 
-			// Exactly the rows selected: a statement that selected again would delete what a copy inserted meanwhile
-			// pushed beyond the history length, and its entry would stay in the dialog
-			await Promise.all(deleted.map((id) => this.execute(SQL.delete, { id })));
+			// Each row selected, and no other. A DELETE with the same WHERE would also take a row that a copy pushed
+			// beyond the history length meanwhile, unreported, and its item would stay in the dialog.
+			const results = await Promise.allSettled(deleted.map((id) => this.execute(SQL.delete, { id })));
+			for (const result of results) {
+				if (result.status === 'rejected') this.ext.logger.error('Failed to delete an old entry', result.reason);
+			}
 
-			return deleted;
+			return deleted.filter((_, i) => results[i]!.status === 'fulfilled');
 		} catch (e) {
 			this.ext.logger.error('Failed to delete oldest entries', e);
 		}

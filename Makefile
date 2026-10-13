@@ -79,7 +79,7 @@ shexli: $(DIST_ZIP)
 memtest: $(DIST_ZIP)
 	scripts/memtest/memtest.py --zip $<
 
-# Copying and screen locks leave gnome-shell's memory where it was, in a private headless shell (scripts/leaktest/leaktest.py --help)
+# Memory growth from copying and screen locks, in a private headless shell (scripts/leaktest/leaktest.py --help)
 leaktest: $(DIST_ZIP)
 	scripts/leaktest/leaktest.py --zip $<
 

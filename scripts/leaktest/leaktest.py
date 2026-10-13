@@ -22,16 +22,17 @@ swapped) and gpu (what it holds through its DRM file descriptors, less what the 
 buffers for reuse, marked purgeable). Its growth is the trend of those readings over the rounds, the slope of a
 least-squares line times the number of rounds, so that one reading that happens high or low does not decide it.
 
-The same workload runs with Copyous disabled, the oracle: those runs' growth is what the harness reads when there
+The same workload runs with Copyous disabled: those runs' growth is what the harness reads when there
 is nothing to leak, its noise. A workload passes when every run with Copyous grew anon and gpu by no more than the
 largest growth of any run without it. Exits 1 when a workload fails.
 
 JSON schema (--json, and every file --out writes):
 
-    {"build": str, "zip_sha256": str, "commit": str, "backend": str, "settings": str, "runs": [{"workload": str, "copyous": bool, "repeat": int,
+    {"build": str, "zip_sha256": str, "commit": str, "backend": str, "settings": str,
+     "runs": [{"workload": str, "copyous": bool, "repeat": int, "events": int,
       "rounds": [{"round": int, "anon": float, "gpu": float}], "growth": {"anon": float, "gpu": float}}],
      "verdicts": {workload: {"noise": {"anon": float, "gpu": float}, "worst": {"anon": float, "gpu": float},
-                             "pass": bool}}}
+                             "detectable_kib_per_event": {"anon": float, "gpu": float}, "pass": bool}}}
 
 Examples:
 
@@ -52,7 +53,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -97,8 +98,8 @@ class Args:
     """Rounds read after the warm-up."""
     open_dialog: bool = True
     """Open and close the dialog after every round of copies."""
-    events: dict[str, int] | None = None
-    """Events per round, by workload. Default: text 25, code 25, image 6, toggle 4."""
+    events: dict[str, int] = field(default_factory=lambda: {"text": 25, "code": 25, "image": 6, "toggle": 4})
+    """Events per round, by workload."""
     hljs: Path | None = Path.home() / ".local/share" / UUID / "highlight.min.js"
     """highlight.js build to install, so code is highlighted as in a real session."""
     out: Path | None = None
@@ -109,7 +110,6 @@ class Args:
     """Emit JSON to stdout instead of the tables."""
 
 
-EVENTS = {"text": 25, "code": 25, "image": 6, "toggle": 4}
 WORDS = "the of and to in is was for on that with as by it at from this be or are an which have not had".split()
 
 
@@ -188,7 +188,7 @@ class Run:
             self.shell.helper("CopyImage", str(path))
             time.sleep(0.6)
             path.unlink()
-        else:
+        elif self.workload == "toggle":
             if self.copyous:
                 self.shell.eval(f"(Main.extensionManager.disableExtension('{UUID}'), 1)")
                 time.sleep(0.5)
@@ -196,6 +196,8 @@ class Run:
             else:
                 time.sleep(0.5)
             time.sleep(2.5)
+        else:
+            raise ValueError(f"unknown workload {self.workload}")
 
     def end_round(self) -> None:
         if self.copyous and self.workload != "toggle" and self.args.open_dialog:
@@ -211,8 +213,8 @@ class Run:
         pid = self.shell.shell.pid
         return {"anon": memtest.memory(pid)["anon"], "gpu": gpu_held(pid)}
 
-    def go(self) -> list[dict]:
-        events = (self.args.events or EVENTS)[self.workload]
+    def measure(self) -> list[dict]:
+        events = self.args.events[self.workload]
         self.shell.start()
         time.sleep(3)
         if self.workload == "toggle":
@@ -243,7 +245,7 @@ def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
     run_dir = Path(tempfile.mkdtemp(prefix="copyous-leaktest-", dir="/var/tmp"))
     run = Run(args, workload, copyous, run_dir)
     try:
-        rounds = run.go()
+        rounds = run.measure()
     finally:
         run.shell.stop()
         if args.keep:
@@ -251,7 +253,14 @@ def run_one(args: Args, workload: Workload, copyous: bool, repeat: int) -> dict:
         else:
             shutil.rmtree(run_dir, ignore_errors=True)
     growth = {k: round(trend([r[k] for r in rounds]), 1) for k in ("anon", "gpu")}
-    return {"workload": workload, "copyous": copyous, "repeat": repeat, "rounds": rounds, "growth": growth}
+    return {
+        "workload": workload,
+        "copyous": copyous,
+        "repeat": repeat,
+        "events": args.events[workload] * args.rounds,
+        "rounds": rounds,
+        "growth": growth,
+    }
 
 
 def verdicts(runs: list[dict]) -> dict:
@@ -263,7 +272,14 @@ def verdicts(runs: list[dict]) -> dict:
             continue
         noise = {k: max(abs(g[k]) for g in off) for k in ("anon", "gpu")}
         worst = {k: max(g[k] for g in on) for k in ("anon", "gpu")}
-        result[workload] = {"noise": noise, "worst": worst, "pass": all(worst[k] <= noise[k] for k in noise)}
+        events = min(r["events"] for r in runs if r["workload"] == workload)
+        result[workload] = {
+            "noise": noise,
+            "worst": worst,
+            # The smallest leak per event a run would show above the noise
+            "detectable_kib_per_event": {k: round(max(noise[k], 0.1) * 1024 / events, 1) for k in noise},
+            "pass": all(worst[k] <= noise[k] for k in noise),
+        }
     return result
 
 
@@ -284,7 +300,9 @@ def main(args: Args) -> None:
         "build": build_name(args.zip),
         "zip_sha256": hashlib.sha256(args.zip.read_bytes()).hexdigest(),
         # The checkout the harness ran from, which built the zip only if it is dist/'s
-        "commit": subprocess.run(["git", "-C", str(REPO), "describe", "--always", "--dirty"], capture_output=True, text=True).stdout.strip(),
+        "commit": subprocess.run(
+            ["git", "-C", str(REPO), "describe", "--always", "--dirty"], capture_output=True, text=True
+        ).stdout.strip(),
         "backend": args.backend,
         "settings": SETTINGS.read_text(),
         "runs": runs,
@@ -305,9 +323,11 @@ def main(args: Args) -> None:
         print()
         for workload, v in result["verdicts"].items():
             verdict = "ok" if v["pass"] else "LEAK"
+            detectable = v["detectable_kib_per_event"]
             print(
                 f"{workload:<8} worst {v['worst']['anon']:+.1f} anon {v['worst']['gpu']:+.1f} gpu"
-                f" against noise {v['noise']['anon']:.1f} anon {v['noise']['gpu']:.1f} gpu  [{verdict}]"
+                f" against noise {v['noise']['anon']:.1f} anon {v['noise']['gpu']:.1f} gpu  [{verdict}];"
+                f" a leak shows from {detectable['anon']} KiB anon or {detectable['gpu']} KiB gpu per event"
             )
     sys.exit(0 if all(v["pass"] for v in result["verdicts"].values()) else 1)
 

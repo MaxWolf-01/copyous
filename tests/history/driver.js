@@ -2,18 +2,10 @@
 //
 //     gjs -m tests/history/driver.js <build dir> <database file> <script.json>
 //
-// The script is a list of operations, applied in order:
-//
-//     {"insert": {"type": str, "content": str, "metadata": object | null}}
-//     {"update": {"content": str, "property": str, "value": any}}   the entry with that content
-//     {"deleteOldest": {"offset": int, "olderThanMinutes": int}}
-//     {"together": [operation, ...]}                                  started at once, as copies in quick succession are
-//     {"sequence": [operation, ...]}                                  one after another
-//     {"wait": ms}
-//
-// Prints, as JSON: every entry entries() reads back, and for each the id selectConflict finds for its type and
-// content, which is how Copyous recognizes a copy of something already in the history; the ids insert() returned,
-// and those deleteOldest() returned.
+// The script is a list of operations, applied in order; `Op` in tests/history.test.ts lists them. An entry is named
+// by its content. Prints, as JSON: every entry entries() reads back, and for each the id selectConflict finds for
+// its type and content, which is how Copyous recognizes a copy of something already in the history; the ids insert()
+// returned, and those deleteOldest() and clear() returned.
 import GLib from 'gi://GLib';
 import Gda from 'gi://Gda?version=5.0';
 import Gio from 'gi://Gio';
@@ -37,30 +29,33 @@ await db.init();
 const inserted = [];
 const deleted = [];
 
+async function entry(content) {
+	const found = (await db.entries()).find((e) => e.content === content);
+	if (!found) throw new Error(`No entry ${JSON.stringify(content)}`);
+	return found;
+}
+
 async function apply(op) {
-	if (op.insert) {
+	if ('insert' in op) {
 		const { type, content, metadata } = op.insert;
-		const entry = await db.insert(type, content, metadata ?? null);
-		if (entry) inserted.push(entry.id);
-	} else if (op.update) {
+		const added = await db.insert(type, content, metadata ?? null);
+		if (added) inserted.push(added.id);
+	} else if ('update' in op) {
 		const { content, property, value } = op.update;
-		const entry = (await db.entries()).find((e) => e.content === content);
-		entry[property] = property === 'datetime' ? GLib.DateTime.new_from_iso8601(value, null) : value;
-		await db.updateProperty(entry, property);
-	} else if (op.deleteOldest) {
+		const updated = await entry(content);
+		updated[property] = property === 'datetime' ? GLib.DateTime.new_from_iso8601(value, null) : value;
+		await db.updateProperty(updated, property);
+	} else if ('delete' in op) {
+		await db.delete(await entry(op.delete.content));
+	} else if ('deleteOldest' in op) {
 		const { offset, olderThanMinutes } = op.deleteOldest;
 		deleted.push(...(await db.deleteOldest(offset, olderThanMinutes ?? 0)));
-	} else if (op.together) {
+	} else if ('clear' in op) {
+		deleted.push(...(await db.clear(op.clear.history)));
+	} else if ('together' in op) {
 		await Promise.all(op.together.map(apply));
-	} else if (op.sequence) {
-		for (const step of op.sequence) await apply(step);
-	} else if (op.wait) {
-		await new Promise((resolve) => {
-			GLib.timeout_add(GLib.PRIORITY_DEFAULT, op.wait, () => {
-				resolve();
-				return GLib.SOURCE_REMOVE;
-			});
-		});
+	} else {
+		throw new Error(`Unknown operation ${JSON.stringify(op)}`);
 	}
 }
 
