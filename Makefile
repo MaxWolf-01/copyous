@@ -6,6 +6,7 @@ UUID := copyous@boerdereinar.dev
 SRC_DIR := src
 DIST_DIR := dist
 DIST_ZIP := $(DIST_DIR)/$(UUID).zip
+TSC := $(DIST_DIR)/extension.js
 
 DIST_PATH := $(shell pwd)/$(DIST_DIR)
 PO_PATH := $(shell pwd)/resources/po
@@ -143,8 +144,6 @@ else
 # Move source maps to subdirectory
 	rsync -rv --include '*/' --exclude 'sourcemaps/**' --include '*.js.map' --exclude '*' --prune-empty-dirs --remove-source-files dist/ dist/sourcemaps/
 endif
-
-TSC := $(DIST_DIR)/extension.js
 
 # CSS
 # Rule for css/stylesheet-{theme}-{type}.css
