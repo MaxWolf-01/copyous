@@ -82,6 +82,7 @@ export class LinkPreview extends St.Widget {
 		this._singleUrl.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 		this.add_child(this._singleUrl);
 
+		// Destroyed as a child of an item, from C, an override of destroy() would not run
 		this.connect('destroy', () => this._cancellable.cancel());
 
 		this.configureMetadata();
