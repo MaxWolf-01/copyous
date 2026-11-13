@@ -97,12 +97,4 @@ export class CodeItem extends ClipboardItem {
 			this._content.add_child(this._codeInfo);
 		}
 	}
-
-	override destroy() {
-		this.codeItemSettings.disconnectObject(this);
-		this.ext.settings.disconnectObject(this._code);
-		this.entry.disconnectObject(this);
-
-		super.destroy();
-	}
 }

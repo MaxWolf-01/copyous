@@ -64,12 +64,4 @@ export class TextItem extends ClipboardItem {
 			this._content.add_child(this._textInfo);
 		}
 	}
-
-	override destroy() {
-		this.textItemSettings.disconnectObject(this);
-		this.ext.settings.disconnectObject(this._text);
-		this.entry.disconnectObject(this);
-
-		super.destroy();
-	}
 }

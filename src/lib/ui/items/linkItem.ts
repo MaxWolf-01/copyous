@@ -82,7 +82,6 @@ export class LinkPreview extends St.Widget {
 		this._singleUrl.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 		this.add_child(this._singleUrl);
 
-		// Destroyed as a child of an item, from C, an override of destroy() would not run
 		this.connect('destroy', () => this._cancellable.cancel());
 
 		this.configureMetadata();
@@ -299,6 +298,8 @@ export class LinkItem extends ClipboardItem {
 	constructor(ext: CopyousExtension, entry: ClipboardEntry) {
 		super(ext, entry, Icon.Link, _('Link'));
 
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.linkItemSettings = this.ext.settings.get_child('link-item');
 
 		this.add_style_class_name('link-item');
@@ -358,12 +359,5 @@ export class LinkItem extends ClipboardItem {
 			this.entry.metadata = metadata;
 			this._linkPreview.metadata = metadata;
 		}
-	}
-
-	override destroy() {
-		this.linkItemSettings.disconnectObject(this);
-		this._cancellable.cancel();
-
-		super.destroy();
 	}
 }

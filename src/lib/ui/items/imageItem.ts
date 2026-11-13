@@ -36,6 +36,8 @@ export class ImageItem extends ClipboardItem {
 	constructor(ext: CopyousExtension, entry: ClipboardEntry) {
 		super(ext, entry, Icon.Image, _('Image'));
 
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.imageItemSettings = this.ext.settings.get_child('image-item');
 
 		this.add_style_class_name('image-item');
@@ -98,12 +100,5 @@ export class ImageItem extends ClipboardItem {
 		} else {
 			this.add_style_class_name('no-image-info');
 		}
-	}
-
-	override destroy() {
-		this.imageItemSettings.disconnectObject(this);
-		this._cancellable.cancel();
-
-		super.destroy();
 	}
 }

@@ -112,10 +112,4 @@ export class StatusItem extends St.BoxLayout {
 		this.width = this.ext.settings.get_int('item-width');
 		this.height = this.ext.settings.get_int('item-height');
 	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-
-		super.destroy();
-	}
 }
