@@ -20,12 +20,11 @@ export function unlocked<A extends unknown[]>(fn: (...args: A) => unknown): (...
 
 /**
  * Watches a file, or a directory's entries, while the screen is unlocked, and holds no monitor while it is locked.
- * A change made while the screen was locked is reported once at unlock, as CHANGES_DONE_HINT.
+ * Every unlock reports a change, as CHANGES_DONE_HINT, for whatever changed while no monitor was watching.
  */
 export class UnlockedFileMonitor {
 	private _monitor: Gio.FileMonitor | null = null;
-	/** The file's etag when its monitor stopped, null where it did not exist */
-	private _etagAtLock: string | null | undefined;
+	private _stopped = false;
 
 	constructor(
 		private readonly _file: Gio.File,
@@ -48,10 +47,7 @@ export class UnlockedFileMonitor {
 		this._monitor = this._directory ? this._file.monitor_directory(flags, null) : this._file.monitor(flags, null);
 		this._monitor.connect('changed', (_monitor, _file, _otherFile, event) => this._changed(event));
 
-		if (this._etagAtLock !== undefined && this._etagAtLock !== etag(this._file)) {
-			this._changed(Gio.FileMonitorEvent.CHANGES_DONE_HINT);
-		}
-		this._etagAtLock = undefined;
+		if (this._stopped) this._changed(Gio.FileMonitorEvent.CHANGES_DONE_HINT);
 	}
 
 	private _stop() {
@@ -59,20 +55,12 @@ export class UnlockedFileMonitor {
 
 		this._monitor.cancel();
 		this._monitor = null;
-		this._etagAtLock = etag(this._file);
+		this._stopped = true;
 	}
 
 	public destroy() {
 		sessionMode.disconnectObject(this);
 		this._monitor?.cancel();
 		this._monitor = null;
-	}
-}
-
-function etag(file: Gio.File): string | null {
-	try {
-		return file.query_info(Gio.FILE_ATTRIBUTE_ETAG_VALUE, Gio.FileQueryInfoFlags.NONE, null).get_etag();
-	} catch {
-		return null;
 	}
 }

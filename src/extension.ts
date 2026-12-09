@@ -103,7 +103,7 @@ export default class CopyousExtension extends Extension {
 			'show',
 			unlocked(() => this.clipboardDialog?.open()),
 			'hide',
-			unlocked(() => this.clipboardDialog?.close()),
+			() => this.clipboardDialog?.close(),
 			'clear-history',
 			unlocked((_: unknown, history: ClipboardHistory | -1) =>
 				this.entryTracker?.clear(history === -1 ? null : history),
@@ -178,7 +178,7 @@ export default class CopyousExtension extends Extension {
 		this.lockChanged();
 	}
 
-	/** While the screen is locked Copyous stays enabled, and shows and runs nothing of its own */
+	/** The session mode also updates on changes that leave isLocked as it was */
 	private lockChanged() {
 		const locked = sessionMode.isLocked;
 		if (locked === this.locked) return;

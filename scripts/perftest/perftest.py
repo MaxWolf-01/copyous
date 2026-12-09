@@ -8,7 +8,7 @@
 Starts the same private shell as memtest.py (own D-Bus session bus, own home, virtual monitor), seeds its
 history, and repeats a cycle of what a user does, driven through a virtual pointer:
 
-- enable: the extension is disabled and enabled again, which is what a screen unlock does; reports how long the
+- enable: the extension is disabled and enabled again, which is what an update or a login does; reports how long the
   main thread was blocked until the history is loaded and settled
 - cold: the dialog is opened right after
 - warm: opened again right after
@@ -341,7 +341,7 @@ class Run:
         time.sleep(0.5)
 
     def measure_enable(self, cycle: int) -> None:
-        """What a screen unlock costs: the main thread's blocks from enable() until the history is shown and settled"""
+        """What an enable costs: the main thread's blocks from enable() until the history is shown and settled"""
         phase = Phase(cycle, "enable", self.js("perf.watchStalls()"))
         self.js("perf.reenable()")
         self.wait_ready()
@@ -506,7 +506,7 @@ def main(args: Args) -> None:
     s = summary.get("enable", {})
     if s:
         print(
-            f"\nenable (unlock): main thread blocked {s['blocked']['median']:.0f} ms in total "
+            f"\nenable: main thread blocked {s['blocked']['median']:.0f} ms in total "
             f"(max {s['blocked']['max']:.0f}), longest block {s['longest']['median']:.0f} ms (max {s['longest']['max']:.0f})"
         )
     print(f"\n{'':<10} {'max frame':>15} {'max gap':>15} {'missed':>15} {'p50 gap':>15}")

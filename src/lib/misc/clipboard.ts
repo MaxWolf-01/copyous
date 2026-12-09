@@ -279,6 +279,9 @@ export class ClipboardManager extends GObject.Object {
 			const res = await this.convertContent(content);
 			if (!res) return;
 
+			// The screen may have locked while the content was read
+			if (sessionMode.isLocked) return;
+
 			const [type, text, metadata] = res;
 			const entry = await this.tracker.insert(type, text, metadata);
 			if (entry) {

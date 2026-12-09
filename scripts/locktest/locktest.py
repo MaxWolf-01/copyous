@@ -38,6 +38,7 @@ import memtest
 
 UUID = memtest.COPYOUS_UUID
 EXT = f"Main.extensionManager.lookup('{UUID}')"
+HELPER = f"Main.extensionManager.lookup('{memtest.HELPER_UUID}')"
 
 KEYFILE = f"""[org/gnome/shell]
 enabled-extensions=['{UUID}', '{memtest.HELPER_UUID}']
@@ -147,8 +148,10 @@ def run(s: Session) -> None:
     s.shell.copyous("Show")
     time.sleep(1)
 
-    s.shell.helper("Lock")
+    # A copy whose read is still under way when the lock comes, as when the lock follows a copy at once
+    s.eval(f"(St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, 'copied as the screen locks'), {HELPER}.stateObj.Lock(), 1)")
     time.sleep(2)
+    s.check("P1 a copy still being read when the screen locks is not recorded", "copied as the screen locks" not in s.history())
     s.check("P5 Copyous stays enabled through the lock", s.enabled())
     s.check("P1 an open dialog closes at the lock", not s.opened())
     s.check("P1 the indicator hides at the lock", not s.indicator_shown())

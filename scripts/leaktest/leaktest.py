@@ -11,7 +11,7 @@ settings in settings.ini, and repeats one workload:
 - text: a text of 5 to 400 words is copied
 - code: a snippet of code is copied, which highlight.js inspects
 - image: a 2880x1800 screenshot-like PNG is copied
-- toggle: Copyous is disabled and enabled again, as at every screen lock and unlock before it listed unlock-dialog
+- toggle: Copyous is disabled and enabled again, as a build without unlock-dialog in its session modes is at every screen lock
 - lock: the screen is locked and unlocked, as the helper extension does it in a shell without a screen shield
 
 Copy workloads open and close the dialog once per round, so the items of new entries are built and drawn.
