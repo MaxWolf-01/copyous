@@ -21,6 +21,8 @@ const INTERFACE = `
 		<method name="CopyImage">
 			<arg type="s" direction="in" name="path"/>
 		</method>
+		<method name="Lock"/>
+		<method name="Unlock"/>
 		<method name="StallStart"/>
 		<method name="StallStop">
 			<arg type="d" direction="out" name="longest_ms"/>
@@ -73,6 +75,22 @@ export default class MemtestHelper extends Extension {
 	CopyImage(path) {
 		const [, contents] = Gio.File.new_for_path(path).load_contents(null);
 		St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'image/png', new GLib.Bytes(contents));
+	}
+
+	// What gnome-shell's screen shield does to the session when it locks and unlocks (js/ui/screenShield.js),
+	// which a headless shell without GDM has none of: clear the clipboard, take a LOCK_SCREEN grab and push the
+	// unlock-dialog session mode, at which the extension manager disables every extension that does not list it.
+	Lock() {
+		St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, '');
+		St.Clipboard.get_default().set_text(St.ClipboardType.PRIMARY, '');
+		this._lockGrab = Main.pushModal(Main.uiGroup, { actionMode: Shell.ActionMode.LOCK_SCREEN });
+		Main.sessionMode.pushMode('unlock-dialog');
+	}
+
+	Unlock() {
+		Main.sessionMode.popMode('unlock-dialog');
+		Main.popModal(this._lockGrab);
+		this._lockGrab = null;
 	}
 
 	// Between StallStart and StallStop a 1 ms timer runs on the shell's main loop. The longest gap

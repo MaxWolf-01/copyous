@@ -84,6 +84,10 @@ memtest: $(DIST_ZIP)
 leaktest: $(DIST_ZIP)
 	scripts/leaktest/leaktest.py --zip $<
 
+# Copyous through a screen lock, in a private headless shell (scripts/locktest/locktest.py --help)
+locktest: $(DIST_ZIP)
+	scripts/locktest/locktest.py --zip $<
+
 # Open and scroll latency, in a private headless shell (scripts/perftest/perftest.py --help)
 perftest: $(DIST_ZIP)
 	scripts/perftest/perftest.py --zip $<
