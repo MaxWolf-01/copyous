@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Copyous\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-13 20:58+0200\n"
+"POT-Creation-Date: 2026-12-09 19:34+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -354,7 +354,7 @@ msgstr ""
 #: src/lib/preferences/actions/actionSubMenuDialog.ts:80
 #: src/lib/preferences/actions/actionsGroup.ts:125
 #: src/lib/preferences/actions/actionsGroup.ts:423
-#: src/lib/ui/components/clipboardItemMenu.ts:94
+#: src/lib/ui/components/clipboardItemMenu.ts:88
 msgid "Edit"
 msgstr ""
 
@@ -1456,7 +1456,7 @@ msgid ""
 msgstr ""
 
 #: src/lib/preferences/general/historySettings.ts:137
-#: src/lib/ui/clipboardDialog.ts:127 src/lib/ui/clipboardDialog.ts:232
+#: src/lib/ui/clipboardDialog.ts:122 src/lib/ui/clipboardDialog.ts:222
 #: src/lib/ui/indicator.ts:54
 msgid "Clear"
 msgstr ""
