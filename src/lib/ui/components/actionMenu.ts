@@ -136,6 +136,12 @@ export class ActionPopupMenuSection extends PopupMenu.PopupMenuSection<ActionPop
 			}
 		});
 		this.updateActions(true).catch(() => {});
+
+		// Destroyed with its menu's actor, whether or not anything calls destroy() on it
+		this.actor.connect('destroy', () => {
+			this._tokens.forEach((t) => t.cancel());
+			this._monitor.cancel();
+		});
 	}
 
 	set entry(entry: ClipboardEntry) {
@@ -264,11 +270,5 @@ export class ActionPopupMenuSection extends PopupMenu.PopupMenuSection<ActionPop
 
 		const dialog = new QrCodeDialog(this.ext, entry.content);
 		dialog.open();
-	}
-
-	override destroy(): void {
-		this._tokens.forEach((t) => t.cancel());
-		this._monitor.cancel();
-		super.destroy();
 	}
 }

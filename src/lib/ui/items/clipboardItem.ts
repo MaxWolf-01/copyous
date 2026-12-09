@@ -306,12 +306,6 @@ export class ClipboardItem extends St.Button {
 		const height = Math.min(nat + border, maxHeight);
 		return [height, height];
 	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-
-		super.destroy();
-	}
 }
 
 // Based on https://gitlab.gnome.org/GNOME/mutter/-/blob/8b5c757bea75b7712bbe09c2018a8eb15b4d22cc/src/compositor/meta-background-content.c

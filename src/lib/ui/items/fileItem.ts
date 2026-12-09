@@ -50,6 +50,8 @@ export class FileItem extends ClipboardItem {
 	constructor(ext: CopyousExtension, entry: ClipboardEntry) {
 		super(ext, entry, Icon.File, _('File'));
 
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.fileItemSettings = this.ext.settings.get_child('file-item');
 
 		this.add_style_class_name('file-item');
@@ -198,12 +200,5 @@ export class FileItem extends ClipboardItem {
 				this._fileInfo.visible = false;
 			}
 		}
-	}
-
-	override destroy() {
-		this.fileItemSettings.disconnectObject(this);
-		this._cancellable.cancel();
-
-		super.destroy();
 	}
 }

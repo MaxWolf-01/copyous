@@ -267,10 +267,4 @@ export class ClipboardIndicator extends PanelMenu.Button {
 
 		return Clutter.EVENT_PROPAGATE;
 	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-
-		super.destroy();
-	}
 }

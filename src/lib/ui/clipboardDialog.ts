@@ -59,11 +59,6 @@ class IncognitoButton extends St.Button {
 		this.update();
 	}
 
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		super.destroy();
-	}
-
 	private update() {
 		const incognito = this.ext.settings.get_boolean('incognito');
 		this.checked = incognito;
@@ -138,11 +133,6 @@ class ClipboardDialogHeader extends St.Widget {
 		);
 
 		this.updateHeader(!this.ext.settings.get_boolean('auto-hide-search'), false);
-	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-		super.destroy();
 	}
 
 	get headerVisible() {
@@ -259,7 +249,6 @@ export class ClipboardDialog extends St.Widget {
 
 	private _orientation: Clutter.Orientation = Clutter.Orientation.HORIZONTAL;
 	private _perf: number[] | undefined;
-	private _perfPaintId: number = -1;
 
 	private readonly _ibusManager: IBusManager.IBusManager;
 
@@ -353,6 +342,8 @@ export class ClipboardDialog extends St.Widget {
 			(_: unknown, s: string) => ext.clipboardManager?.pasteText(s),
 			this,
 		);
+		// See destroyMenu()
+		this.connect('destroy', () => destroyMenu(this._clipboardItemMenu));
 
 		// Cursor position
 		(Main.inputMethod as Clutter.InputMethod).connectObject(
@@ -394,20 +385,6 @@ export class ClipboardDialog extends St.Widget {
 
 		// Update initial search for when exclude-pinned or exclude-tagged is enabled
 		this._scrollView.list.search(this._header.searchEntry.searchQuery);
-	}
-
-	override destroy() {
-		(Main.inputMethod as Clutter.InputMethod).disconnectObject(this);
-		this._ibusManager.disconnectObject(this);
-		this.ext.settings.disconnectObject(this);
-		destroyMenu(this._clipboardItemMenu);
-
-		if (this._perfPaintId >= 0) {
-			global.stage.disconnect(this._perfPaintId);
-			this._perfPaintId = -1;
-		}
-
-		super.destroy();
 	}
 
 	get opened(): boolean {
@@ -492,31 +469,34 @@ export class ClipboardDialog extends St.Widget {
 		// Perf telemetry: consecutive segments of open(), ending at first paint.
 		// map/fit/focus happen inside show() via vfunc_map.
 		this._perf?.push(GLib.get_monotonic_time()); // ends: setup-rest
-		if (this._perfPaintId >= 0) global.stage.disconnect(this._perfPaintId);
-		this._perfPaintId = global.stage.connect('after-paint', (_stage: Clutter.Stage, view: Clutter.StageView) => {
-			// after-paint fires once per stage view (monitor); only the paint of
-			// the dialog's monitor ends the measurement
-			const monitor = Main.layoutManager.monitors[this._monitorConstraint.index];
-			if (monitor && view) {
-				const layout = view.layout;
-				if (layout.x !== monitor.x || layout.y !== monitor.y) return;
-			}
+		global.stage.disconnectObject(this);
+		global.stage.connectObject(
+			'after-paint',
+			(_stage: Clutter.Stage, view: Clutter.StageView) => {
+				// after-paint fires once per stage view (monitor); only the paint of
+				// the dialog's monitor ends the measurement
+				const monitor = Main.layoutManager.monitors[this._monitorConstraint.index];
+				if (monitor && view) {
+					const layout = view.layout;
+					if (layout.x !== monitor.x || layout.y !== monitor.y) return;
+				}
 
-			global.stage.disconnect(this._perfPaintId);
-			this._perfPaintId = -1;
-			const perf = this._perf;
-			this._perf = undefined;
-			if (!perf) return;
-			perf.push(GLib.get_monotonic_time());
-			const labels = ['prepare', 'grab', 'emit', 'map', 'fit', 'focus', 'show-rest', 'setup-rest', 'paint'];
-			const segments = perf
-				.slice(1)
-				.map((t, i) => `${labels[i] ?? i} ${((t - perf[i]!) / 1000).toFixed(1)}`)
-				.join(', ');
-			this.ext.logger.log(
-				`open timing (ms): ${segments}, total ${((perf.at(-1)! - perf[0]!) / 1000).toFixed(1)}`,
-			);
-		});
+				global.stage.disconnectObject(this);
+				const perf = this._perf;
+				this._perf = undefined;
+				if (!perf) return;
+				perf.push(GLib.get_monotonic_time());
+				const labels = ['prepare', 'grab', 'emit', 'map', 'fit', 'focus', 'show-rest', 'setup-rest', 'paint'];
+				const segments = perf
+					.slice(1)
+					.map((t, i) => `${labels[i] ?? i} ${((t - perf[i]!) / 1000).toFixed(1)}`)
+					.join(', ');
+				this.ext.logger.log(
+					`open timing (ms): ${segments}, total ${((perf.at(-1)! - perf[0]!) / 1000).toFixed(1)}`,
+				);
+			},
+			this,
+		);
 
 		this._dialog.ease({
 			opacity: 255,

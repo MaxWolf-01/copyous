@@ -299,6 +299,8 @@ export class LinkItem extends ClipboardItem {
 	constructor(ext: CopyousExtension, entry: ClipboardEntry) {
 		super(ext, entry, Icon.Link, _('Link'));
 
+		this.connect('destroy', () => this._cancellable.cancel());
+
 		this.linkItemSettings = this.ext.settings.get_child('link-item');
 
 		this.add_style_class_name('link-item');
@@ -358,12 +360,5 @@ export class LinkItem extends ClipboardItem {
 			this.entry.metadata = metadata;
 			this._linkPreview.metadata = metadata;
 		}
-	}
-
-	override destroy() {
-		this.linkItemSettings.disconnectObject(this);
-		this._cancellable.cancel();
-
-		super.destroy();
 	}
 }

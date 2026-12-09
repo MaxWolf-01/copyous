@@ -201,10 +201,4 @@ export class ClipboardScrollView extends St.ScrollView {
 
 		return Clutter.EVENT_STOP;
 	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-
-		super.destroy();
-	}
 }

@@ -82,10 +82,4 @@ export class CharacterItem extends ClipboardItem {
 		const characterSize = Math.clamp(Math.floor((200 * height) / (height + 200)), 20, maxSize);
 		this._character.set_style(`font-size: ${characterSize}px;`);
 	}
-
-	override destroy() {
-		this.characterItemSettings.disconnectObject(this);
-
-		super.destroy();
-	}
 }

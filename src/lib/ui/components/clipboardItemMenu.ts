@@ -53,12 +53,6 @@ class PopupMenuShortcutItem extends PopupMenu.PopupBaseMenuItem {
 			this,
 		);
 	}
-
-	override destroy() {
-		this.ext.settings.disconnectObject(this);
-
-		super.destroy();
-	}
 }
 
 export class ClipboardItemMenu extends PopupMenu.PopupMenu<ActionPopupMenuSectionSignals> {

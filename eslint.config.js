@@ -5,6 +5,26 @@ import stylistic from '@stylistic/eslint-plugin';
 import prettier from 'eslint-config-prettier/flat';
 import ts from 'typescript-eslint';
 
+const superInit = {
+	selector:
+		'MethodDefinition[key.name="_init"] CallExpression[arguments.length<=1][callee.object.type="Super"][callee.property.name="_init"]',
+	message: 'Use constructor() and super()',
+};
+
+// connectObject() takes its last argument as the owner; when that is a handler, the owner is globalThis, which the
+// shell's signal tracker never lets go of
+const ownerlessConnectObject = {
+	selector:
+		'CallExpression[callee.property.name="connectObject"] > :matches(ArrowFunctionExpression, FunctionExpression, CallExpression[callee.property.name="bind"]):last-child',
+	message: 'Name an owner as the last argument; an actor owner disconnects when it is destroyed',
+};
+
+// A widget is destroyed with its parent from C, on every disable and so every screen lock, which skips the override
+const destroyOverride = {
+	selector: 'MethodDefinition[override=true][key.name="destroy"]',
+	message: "A parent's destroy skips this override: clean up in a 'destroy' signal handler instead",
+};
+
 export default [
 	js.configs.recommended,
 	...ts.configs.recommendedTypeChecked,
@@ -97,14 +117,7 @@ export default [
 				{ object: 'Lang', property: 'bind', message: 'Use arrow notation or Function.prototype.bind()' },
 				{ object: 'Lang', property: 'Class', message: 'Use ES6 classes' },
 			],
-			'no-restricted-syntax': [
-				'error',
-				{
-					selector:
-						'MethodDefinition[key.name="_init"] CallExpression[arguments.length<=1][callee.object.type="Super"][callee.property.name="_init"]',
-					message: 'Use constructor() and super()',
-				},
-			],
+			'no-restricted-syntax': ['error', superInit, ownerlessConnectObject],
 			// Extra rules
 			'no-useless-escape': ['error', { allowRegexCharacters: ['['] }],
 			'@typescript-eslint/no-unused-vars': 'off',
@@ -133,6 +146,12 @@ export default [
 		},
 	},
 	prettier,
+	{
+		files: ['src/lib/ui/**/*.ts'],
+		rules: {
+			'no-restricted-syntax': ['error', superInit, ownerlessConnectObject, destroyOverride],
+		},
+	},
 	{
 		// node:test runs the tests it is given without being awaited
 		files: ['tests/**/*.ts'],
