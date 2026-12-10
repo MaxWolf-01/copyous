@@ -1,0 +1,269 @@
+{
+ "zip_sha256": "c10bb0e1c492f2bc3f37188a9f270dd7c3b8a064b0f2f42543170d960dc7953f",
+ "commit": "c321e3d",
+ "backend": "json",
+ "settings": "[org/gnome/shell/extensions/copyous]\nauto-hide-search=true\nclipboard-history='keep-all'\nclipboard-orientation='vertical'\nclipboard-position-horizontal='top'\nclipboard-position-vertical='fill'\nclipboard-size=600\ndisable-hljs-dialog=false\ndynamic-item-height=true\nheader-controls-visibility='visible-on-hover'\nincognito=false\nindicator-display='icon-only'\nitem-height=128\nitem-width=512\nopen-clipboard-dialog-shortcut=['<Super>v']\nshow-at-cursor=false\nshow-at-pointer=true\nshow-header=false\nshow-scrollbar=true\nswap-copy-shortcut=false\ntoggle-incognito-mode-shortcut=['<Shift><Control><Super>v']\n\n[org/gnome/shell/extensions/copyous/file-item]\nfile-preview-visibility='file-info'\n\n[org/gnome/shell/extensions/copyous/image-item]\nbackground-size='cover'\nshow-image-info=true\n\n[org/gnome/shell/extensions/copyous/link-item]\nlink-preview-orientation='horizontal'\n\n[org/gnome/shell/extensions/copyous/theme]\ntheme='default'\n",
+ "runs": [
+  {
+   "workload": "lock",
+   "copyous": false,
+   "repeat": 0,
+   "events": 32,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 166.0,
+     "gpu": 0.0
+    },
+    {
+     "round": 1,
+     "anon": 165.9,
+     "gpu": 0.0
+    },
+    {
+     "round": 2,
+     "anon": 165.9,
+     "gpu": 0.0
+    },
+    {
+     "round": 3,
+     "anon": 165.9,
+     "gpu": 0.0
+    },
+    {
+     "round": 4,
+     "anon": 166.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 5,
+     "anon": 166.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 6,
+     "anon": 166.2,
+     "gpu": 0.0
+    },
+    {
+     "round": 7,
+     "anon": 166.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 8,
+     "anon": 166.2,
+     "gpu": 0.0
+    }
+   ],
+   "growth": {
+    "anon": 0.3,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.1,
+    "gpu": 0.0
+   }
+  },
+  {
+   "workload": "lock",
+   "copyous": true,
+   "repeat": 0,
+   "events": 32,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 192.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 1,
+     "anon": 192.2,
+     "gpu": 0.0
+    },
+    {
+     "round": 2,
+     "anon": 192.7,
+     "gpu": 0.0
+    },
+    {
+     "round": 3,
+     "anon": 192.9,
+     "gpu": 0.0
+    },
+    {
+     "round": 4,
+     "anon": 193.0,
+     "gpu": 0.0
+    },
+    {
+     "round": 5,
+     "anon": 193.9,
+     "gpu": 0.0
+    },
+    {
+     "round": 6,
+     "anon": 194.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 7,
+     "anon": 194.3,
+     "gpu": 0.0
+    },
+    {
+     "round": 8,
+     "anon": 194.2,
+     "gpu": 0.0
+    }
+   ],
+   "growth": {
+    "anon": 2.5,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.2,
+    "gpu": 0.0
+   }
+  },
+  {
+   "workload": "lock",
+   "copyous": false,
+   "repeat": 1,
+   "events": 32,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 165.8,
+     "gpu": 0.0
+    },
+    {
+     "round": 1,
+     "anon": 165.8,
+     "gpu": 0.0
+    },
+    {
+     "round": 2,
+     "anon": 165.9,
+     "gpu": 0.0
+    },
+    {
+     "round": 3,
+     "anon": 166.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 4,
+     "anon": 166.0,
+     "gpu": 0.0
+    },
+    {
+     "round": 5,
+     "anon": 166.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 6,
+     "anon": 166.0,
+     "gpu": 0.0
+    },
+    {
+     "round": 7,
+     "anon": 166.0,
+     "gpu": 0.0
+    },
+    {
+     "round": 8,
+     "anon": 166.1,
+     "gpu": 0.0
+    }
+   ],
+   "growth": {
+    "anon": 0.3,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.1,
+    "gpu": 0.0
+   }
+  },
+  {
+   "workload": "lock",
+   "copyous": true,
+   "repeat": 1,
+   "events": 32,
+   "rounds": [
+    {
+     "round": 0,
+     "anon": 191.2,
+     "gpu": 0.0
+    },
+    {
+     "round": 1,
+     "anon": 191.2,
+     "gpu": 0.0
+    },
+    {
+     "round": 2,
+     "anon": 191.8,
+     "gpu": 0.0
+    },
+    {
+     "round": 3,
+     "anon": 192.1,
+     "gpu": 0.0
+    },
+    {
+     "round": 4,
+     "anon": 192.2,
+     "gpu": 0.0
+    },
+    {
+     "round": 5,
+     "anon": 192.2,
+     "gpu": 0.0
+    },
+    {
+     "round": 6,
+     "anon": 192.7,
+     "gpu": 0.0
+    },
+    {
+     "round": 7,
+     "anon": 193.0,
+     "gpu": 0.0
+    },
+    {
+     "round": 8,
+     "anon": 192.8,
+     "gpu": 0.0
+    }
+   ],
+   "growth": {
+    "anon": 1.8,
+    "gpu": 0.0
+   },
+   "growth_error": {
+    "anon": 0.2,
+    "gpu": 0.0
+   }
+  }
+ ],
+ "verdicts": {
+  "lock": {
+   "noise": {
+    "anon": 0.3,
+    "gpu": 0.0
+   },
+   "worst": {
+    "anon": 2.5,
+    "gpu": 0.0
+   },
+   "detectable_kib_per_event": {
+    "anon": 9.6,
+    "gpu": 3.2
+   },
+   "pass": false
+  }
+ }
+}

@@ -13,6 +13,7 @@ import { SoundManager, tryCreateSoundManager } from './lib/common/sound.js';
 import { ClipboardEntry } from './lib/database/database.js';
 import { ClipboardEntryTracker } from './lib/database/entryTracker.js';
 import { ClipboardManager } from './lib/misc/clipboard.js';
+import { UnlockedFileMonitor, sessionMode, unlocked } from './lib/misc/lock.js';
 import { NotificationManager } from './lib/misc/notifications.js';
 import { ShortcutManager } from './lib/misc/shortcuts.js';
 import { ThemeManager } from './lib/misc/theme.js';
@@ -24,7 +25,7 @@ export default class CopyousExtension extends Extension {
 	public logger!: ConsoleLike;
 
 	public hljs: HLJSApi | null | undefined;
-	private hljsMonitor: Gio.FileMonitor | undefined;
+	private hljsMonitor: UnlockedFileMonitor | undefined;
 	private hljsLanguages: Map<string, boolean> | undefined;
 	private hljsCallbacks: (() => void)[] | undefined;
 
@@ -43,6 +44,7 @@ export default class CopyousExtension extends Extension {
 	private entryTracker: ClipboardEntryTracker | undefined;
 	private historyTimeoutId: number = -1;
 	private updateHistory: boolean = false;
+	private locked: boolean = false;
 
 	public clipboardManager: ClipboardManager | undefined;
 
@@ -97,13 +99,15 @@ export default class CopyousExtension extends Extension {
 		this.dbus = new DbusService();
 		this.dbus.connectObject(
 			'toggle',
-			() => this.clipboardDialog?.toggle(),
+			unlocked(() => this.clipboardDialog?.toggle()),
 			'show',
-			() => this.clipboardDialog?.open(),
+			unlocked(() => this.clipboardDialog?.open()),
 			'hide',
 			() => this.clipboardDialog?.close(),
 			'clear-history',
-			(_: unknown, history: ClipboardHistory | -1) => this.entryTracker?.clear(history === -1 ? null : history),
+			unlocked((_: unknown, history: ClipboardHistory | -1) =>
+				this.entryTracker?.clear(history === -1 ? null : history),
+			),
 			this,
 		);
 
@@ -119,9 +123,9 @@ export default class CopyousExtension extends Extension {
 		this.shortcutsManager = new ShortcutManager(this, this.clipboardDialog);
 		this.shortcutsManager.connectObject(
 			'open-clipboard-dialog',
-			() => this.clipboardDialog?.dialogShortcut(),
+			unlocked(() => this.clipboardDialog?.dialogShortcut()),
 			'toggle-incognito-mode',
-			() => this.indicator?.toggleIncognito(),
+			unlocked(() => this.indicator?.toggleIncognito()),
 			this,
 		);
 
@@ -167,6 +171,26 @@ export default class CopyousExtension extends Extension {
 			},
 			this,
 		);
+
+		// Screen lock
+		this.locked = false;
+		sessionMode.connectObject('updated', this.lockChanged.bind(this), this);
+		this.lockChanged();
+	}
+
+	/** The session mode also updates on changes that leave isLocked as it was */
+	private lockChanged() {
+		const locked = sessionMode.isLocked;
+		if (locked === this.locked) return;
+		this.locked = locked;
+
+		if (this.indicator) this.indicator.container.visible = !locked;
+		if (locked) {
+			this.clipboardDialog?.close();
+			this.stopHistoryTimeout();
+		} else {
+			this.initHistoryTimeout().catch(this.logger.error.bind(this.logger));
+		}
 	}
 
 	private async initHljs() {
@@ -178,7 +202,7 @@ export default class CopyousExtension extends Extension {
 			this.hljs = hljs.default;
 
 			// Disable file monitor
-			this.hljsMonitor?.cancel();
+			this.hljsMonitor?.destroy();
 			this.hljsMonitor = undefined;
 
 			// Initialize extra languages
@@ -192,16 +216,11 @@ export default class CopyousExtension extends Extension {
 
 			// Automatically load highlight.js
 			if (!this.hljsMonitor) {
-				this.hljsMonitor = hljsPath.monitor(Gio.FileMonitorFlags.NONE, null);
-				this.hljsMonitor.connectObject(
-					'changed',
-					async (_monitor: unknown, _file: unknown, _otherFile: unknown, eventType: Gio.FileMonitorEvent) => {
-						if (eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT) {
-							await this.initHljs();
-						}
-					},
-					this,
-				);
+				this.hljsMonitor = new UnlockedFileMonitor(hljsPath, false, async (eventType) => {
+					if (eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT) {
+						await this.initHljs();
+					}
+				});
 			}
 		}
 	}
@@ -211,19 +230,14 @@ export default class CopyousExtension extends Extension {
 
 		if (!this.hljsMonitor) {
 			const path = getDataPath(this).get_child('languages');
-			this.hljsMonitor = path.monitor_directory(Gio.FileMonitorFlags.NONE, null);
-			this.hljsMonitor.connectObject(
-				'changed',
-				async (_monitor: unknown, _file: unknown, _otherFile: unknown, eventType: Gio.FileMonitorEvent) => {
-					if (
-						eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT ||
-						eventType === Gio.FileMonitorEvent.DELETED
-					) {
-						await this.loadHljsLanguages();
-					}
-				},
-				this,
-			);
+			this.hljsMonitor = new UnlockedFileMonitor(path, true, async (eventType) => {
+				if (
+					eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT ||
+					eventType === Gio.FileMonitorEvent.DELETED
+				) {
+					await this.loadHljsLanguages();
+				}
+			});
 		}
 
 		const languages = getHljsLanguages(this);
@@ -273,12 +287,12 @@ export default class CopyousExtension extends Extension {
 	}
 
 	private async initHistoryTimeout() {
-		if (this.historyTimeoutId >= 0) GLib.source_remove(this.historyTimeoutId);
+		this.stopHistoryTimeout();
+		if (this.locked) return;
 
 		const historyTime = this.settings?.get_int('history-time');
 		if (historyTime === undefined || historyTime === 0) return;
 
-		await this.entryTracker?.deleteOldest();
 		this.historyTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
 			// Do not update the history if the dialog is open
 			this.updateHistory = this.clipboardDialog?.opened ?? false;
@@ -290,9 +304,17 @@ export default class CopyousExtension extends Extension {
 
 			return GLib.SOURCE_CONTINUE;
 		});
+		await this.entryTracker?.deleteOldest();
+	}
+
+	private stopHistoryTimeout() {
+		if (this.historyTimeoutId >= 0) GLib.source_remove(this.historyTimeoutId);
+		this.historyTimeoutId = -1;
 	}
 
 	override disable() {
+		sessionMode.disconnectObject(this);
+
 		// UI
 		this.clipboardDialog?.disconnectObject(this);
 		this.clipboardDialog?.destroy();
@@ -303,8 +325,7 @@ export default class CopyousExtension extends Extension {
 
 		// Highlight.js
 		this.hljs = undefined;
-		this.hljsMonitor?.disconnectObject(this);
-		this.hljsMonitor?.cancel();
+		this.hljsMonitor?.destroy();
 		this.hljsMonitor = undefined;
 		this.hljsLanguages = undefined;
 		this.hljsCallbacks = undefined;
@@ -333,8 +354,7 @@ export default class CopyousExtension extends Extension {
 		this.entryTracker?.destroy().catch(error);
 		this.entryTracker = undefined;
 
-		if (this.historyTimeoutId >= 0) GLib.source_remove(this.historyTimeoutId);
-		this.historyTimeoutId = -1;
+		this.stopHistoryTimeout();
 
 		// Clipboard Manager
 		this.clipboardManager?.disconnectObject(this);

@@ -166,7 +166,7 @@ globalThis.perf = {
 		return n > 0 || `history pending (${n} entries)`;
 	},
 
-	/** What a screen lock and unlock do: disable() and enable() on the loaded extension, settings untouched */
+	/** What an update or a login does: disable() and enable() on the loaded extension, settings untouched */
 	reenable() {
 		const manager = Main.extensionManager;
 		manager._callExtensionDisable(UUID).then(() => manager._callExtensionEnable(UUID)).catch(logError);

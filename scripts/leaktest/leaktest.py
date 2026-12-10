@@ -11,7 +11,8 @@ settings in settings.ini, and repeats one workload:
 - text: a text of 5 to 400 words is copied
 - code: a snippet of code is copied, which highlight.js inspects
 - image: a 2880x1800 screenshot-like PNG is copied
-- toggle: Copyous is disabled and enabled again, as at every screen lock and unlock
+- toggle: Copyous is disabled and enabled again, as a build without unlock-dialog in its session modes is at every screen lock
+- lock: the screen is locked and unlocked, as the helper extension does it in a shell without a screen shield
 
 Copy workloads open and close the dialog once per round, so the items of new entries are built and drawn.
 
@@ -54,7 +55,7 @@ REPO = memtest.REPO
 UUID = memtest.COPYOUS_UUID
 SETTINGS = Path(__file__).with_name("settings.ini")
 
-Workload = Literal["text", "code", "image", "toggle"]
+Workload = Literal["text", "code", "image", "toggle", "lock"]
 KEYS = ("anon", "gpu")
 
 KEYFILE = """[org/gnome/shell]
@@ -73,19 +74,19 @@ database-backend='{backend}'
 class Args:
     zip: Path = REPO / "dist" / f"{UUID}.zip"
     """Extension build to check, as packed by `make build`."""
-    workloads: tuple[Workload, ...] = ("text", "code", "image", "toggle")
+    workloads: tuple[Workload, ...] = ("text", "code", "image", "toggle", "lock")
     repeats: int = 2
     """Runs per workload, with Copyous and without."""
     backend: Literal["sqlite", "json", "memory"] = "sqlite"
     history_length: int = 30
     """Short, so the warm-up fills the history and the rounds after it measure no growth that history explains."""
     prefill: int = 100
-    """Texts copied before a toggle run, so every enable loads a history."""
+    """Texts copied before a toggle or lock run, so every enable loads a history."""
     warmup: int = 5
     """Rounds before the first reading."""
     rounds: int = 8
     """Rounds read after the warm-up."""
-    events: dict[str, int] = field(default_factory=lambda: {"text": 25, "code": 25, "image": 6, "toggle": 4})
+    events: dict[str, int] = field(default_factory=lambda: {"text": 25, "code": 25, "image": 6, "toggle": 4, "lock": 4})
     """Events per round, by workload."""
     hljs: Path | None = Path.home() / ".local/share" / UUID / "highlight.min.js"
     """highlight.js build to install, so code is highlighted as in a real session."""
@@ -179,11 +180,16 @@ class Run:
             else:
                 time.sleep(0.5)
             time.sleep(2.5)
+        elif self.workload == "lock":
+            self.shell.helper("Lock")
+            time.sleep(0.5)
+            self.shell.helper("Unlock")
+            time.sleep(2.5)
         else:
             raise ValueError(f"unknown workload {self.workload}")
 
     def end_round(self) -> None:
-        if self.copyous and self.workload != "toggle":
+        if self.copyous and self.workload not in ("toggle", "lock"):
             self.shell.copyous("Show")
             time.sleep(1.5)
             self.shell.copyous("Hide")
@@ -205,7 +211,7 @@ class Run:
         events = self.args.events[self.workload]
         self.shell.start()
         time.sleep(3)
-        if self.workload == "toggle":
+        if self.workload in ("toggle", "lock"):
             for _ in range(self.args.prefill):
                 self.copy_text(prose(self.rng, self.rng.randrange(5, 400)))
         rounds = []

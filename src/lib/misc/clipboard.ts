@@ -12,6 +12,7 @@ import { registerClass } from '../common/gjs.js';
 import { ClipboardEntry, FileOperation, Metadata } from '../database/database.js';
 import { ClipboardEntryTracker } from '../database/entryTracker.js';
 import { Keyboard } from './keyboard.js';
+import { sessionMode } from './lock.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'replace_contents_async');
@@ -241,6 +242,8 @@ export class ClipboardManager extends GObject.Object {
 		selectionType: Meta.SelectionType,
 		selectionSource: Meta.SelectionSource | null,
 	) {
+		if (sessionMode.isLocked) return;
+
 		try {
 			if (selectionSource === null) return;
 			if (selectionType !== Meta.SelectionType.SELECTION_CLIPBOARD) return;
@@ -275,6 +278,9 @@ export class ClipboardManager extends GObject.Object {
 
 			const res = await this.convertContent(content);
 			if (!res) return;
+
+			// The screen may have locked while the content was read
+			if (sessionMode.isLocked) return;
 
 			const [type, text, metadata] = res;
 			const entry = await this.tracker.insert(type, text, metadata);

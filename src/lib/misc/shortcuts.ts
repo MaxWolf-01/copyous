@@ -11,6 +11,7 @@ import type CopyousExtension from '../../extension.js';
 import { instanceofAction, instanceofActionSubmenu, loadConfig } from '../common/actions.js';
 import { getActionsConfigPath } from '../common/constants.js';
 import { registerClass } from '../common/gjs.js';
+import { UnlockedFileMonitor } from './lock.js';
 
 export const Shortcut = {
 	Open: 'open-clipboard-dialog-shortcut',
@@ -66,7 +67,7 @@ export class ShortcutManager extends GObject.Object {
 	private _shiftL: boolean = false;
 	private _shiftR: boolean = false;
 
-	private _monitor: Gio.FileMonitor;
+	private _monitor: UnlockedFileMonitor;
 
 	constructor(
 		private ext: CopyousExtension,
@@ -96,16 +97,11 @@ export class ShortcutManager extends GObject.Object {
 			this,
 		);
 
-		this._monitor = getActionsConfigPath(ext).monitor(Gio.FileMonitorFlags.NONE, null);
-		this._monitor.connectObject(
-			'changed',
-			async (_source: unknown, _file: unknown, _otherFile: unknown, eventType: Gio.FileMonitorEvent) => {
-				if (eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT) {
-					await this.updateActions();
-				}
-			},
-			this,
-		);
+		this._monitor = new UnlockedFileMonitor(getActionsConfigPath(ext), false, async (eventType) => {
+			if (eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT) {
+				await this.updateActions();
+			}
+		});
 		this.updateActions(true).catch(() => {});
 	}
 
@@ -197,7 +193,6 @@ export class ShortcutManager extends GObject.Object {
 
 		this._shortcuts = {};
 		this._actor?.disconnectObject(this);
-		this._monitor?.disconnectObject(this);
-		this._monitor.cancel();
+		this._monitor.destroy();
 	}
 }
