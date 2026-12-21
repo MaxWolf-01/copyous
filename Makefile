@@ -88,19 +88,19 @@ shexli: $(DIST_ZIP)
 
 # Memory and latency of image previews, in a private headless shell (scripts/memtest/memtest.py --help)
 memtest: $(DIST_ZIP)
-	scripts/memtest/memtest.py --zip $<
+	$(CONTAINED) scripts/memtest/memtest.py --zip $<
 
 # Memory growth from copying and screen locks, in a private headless shell (scripts/leaktest/leaktest.py --help)
 leaktest: $(DIST_ZIP)
-	scripts/leaktest/leaktest.py --zip $<
+	$(CONTAINED) scripts/leaktest/leaktest.py --zip $<
 
 # Copyous through a screen lock, in a private headless shell (scripts/locktest/locktest.py --help)
 locktest: $(DIST_ZIP)
-	scripts/locktest/locktest.py --zip $<
+	$(CONTAINED) scripts/locktest/locktest.py --zip $<
 
 # Open and scroll latency, in a private headless shell (scripts/perftest/perftest.py --help)
 perftest: $(DIST_ZIP)
-	scripts/perftest/perftest.py --zip $<
+	$(CONTAINED) scripts/perftest/perftest.py --zip $<
 
 # Localization
 resources/po/main.pot: $(SRC)
