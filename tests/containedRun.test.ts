@@ -41,7 +41,7 @@ test('starts what escapes the run', async () => {
 	const daemonize = "require('node:child_process').spawn('sleep', ['600.' + process.argv[1] + '2'], { detached: true, stdio: 'ignore' }).unref()";
 	await once(spawn(process.execPath, ['-e', daemonize, tag], { stdio: 'ignore' }), 'exit');
 	connect(process.env['READY']).end('started');
-	await new Promise((done) => setTimeout(done, Number(process.env['HOLD']) * 1000));
+	await sleep(Number(process.env['HOLD']) * 1000);
 });
 `;
 
@@ -49,7 +49,6 @@ const WRITING = `
 import { spawnSync } from 'node:child_process';
 import { openSync } from 'node:fs';
 import { test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 test('writes past the limit', () => {
 	spawnSync('head', ['-c', '32M', '/dev/zero'], { stdio: ['ignore', openSync(process.env['OUT'], 'w'), 'ignore'] });
@@ -103,7 +102,8 @@ for (const ending of ['exited', 'the test runner killed', 'make killed']) {
 				]);
 				assert.equal(tagged(sleeps).length, 2);
 
-				if (ending === 'make killed') process.kill(-run.pid!, 'SIGKILL');
+				// make alone, so bwrap outlives it until its parent's death takes it down
+				if (ending === 'make killed') process.kill(run.pid!, 'SIGKILL');
 				if (ending === 'the test runner killed')
 					process.kill(tagged(`tsx/dist/cli.mjs --test ${file}$`)[0]!, 'SIGKILL');
 				await ended;
