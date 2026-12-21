@@ -68,10 +68,20 @@ lint-fix:
 	pnpm exec eslint src tests --ext .ts --fix
 	pnpm exec prettier src tests resources/css --write
 
+# Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends with it,
+# however it ends and whatever session it moved to, and with no file it writes growing past FILE_LIMIT bytes.
+# A runner that cannot have bubblewrap opts out by name, under the limit still: make test CONTAINED='$(LIMITED)'
+FILE_LIMIT ?= 2147483648
+LIMITED = prlimit --fsize=$(FILE_LIMIT)
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc
+
+# The files `make test` runs, which a command line can narrow, and the environment cannot.
+TESTS = tests/*.test.ts tests/properties/*.test.ts
+
 # tests/history.test.ts reads the compiled database module in dist/
 test: $(TSC)
 	pnpm exec tsc -p tests
-	pnpm exec tsx --test tests/*.test.ts tests/properties/*.test.ts
+	$(CONTAINED) pnpm exec tsx --test $(TESTS)
 
 shexli: $(DIST_ZIP)
 	uv run python -m shexli $< --format json | pnpm tsx ./scripts/shexli/transform-output.ts

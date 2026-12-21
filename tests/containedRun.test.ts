@@ -1,0 +1,131 @@
+/**
+ * A test run `make test` starts is contained: every process it started is gone once it has ended, however it ended and
+ * whatever session the process moved to, and no file it writes grows past FILE_LIMIT.
+ */
+import assert from 'node:assert/strict';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { type Socket, createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const ROOT = resolve(import.meta.dirname, '..');
+
+// Unset, so the inner run is a run of its own: its runner not this one's child, its make not this one's sub-make,
+// which would take this one's command line, an opt-out of containment included
+const OWN_RUN = {
+	NODE_TEST_CONTEXT: undefined,
+	NODE_TEST_WORKER_ID: undefined,
+	MAKEFLAGS: undefined,
+	MAKELEVEL: undefined,
+};
+
+const skip = spawnSync('bwrap', ['--version']).status === 0 ? false : 'bubblewrap is not installed';
+
+// Starts one process in a session of its own and one that double-forked into one, each a `sleep` whose duration
+// carries TAG, says so on the socket READY, and holds the run for HOLD seconds. spawn() returns once its child has
+// exec'd, so both sleeps run by the time READY hears from it.
+const ESCAPING = `
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { connect } from 'node:net';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+test('starts what escapes the run', async () => {
+	const tag = process.env['TAG'];
+	spawn('sleep', ['600.' + tag + '1'], { detached: true, stdio: 'ignore' }).unref();
+	const daemonize = "require('node:child_process').spawn('sleep', ['600.' + process.argv[1] + '2'], { detached: true, stdio: 'ignore' }).unref()";
+	await once(spawn(process.execPath, ['-e', daemonize, tag], { stdio: 'ignore' }), 'exit');
+	connect(process.env['READY']).end('started');
+	await new Promise((done) => setTimeout(done, Number(process.env['HOLD']) * 1000));
+});
+`;
+
+const WRITING = `
+import { spawnSync } from 'node:child_process';
+import { openSync } from 'node:fs';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+test('writes past the limit', () => {
+	spawnSync('head', ['-c', '32M', '/dev/zero'], { stdio: ['ignore', openSync(process.env['OUT'], 'w'), 'ignore'] });
+});
+`;
+
+/** `make test` over the stand-in test file alone, its build taken as done, in a process group of its own */
+function testRun(file: string, env: Record<string, string>, ...args: string[]): ChildProcess {
+	return spawn('make', ['-s', '-o', 'dist/extension.js', 'test', `TESTS=${file}`, ...args], {
+		cwd: ROOT,
+		detached: true,
+		env: { ...process.env, ...OWN_RUN, ...env },
+		stdio: 'ignore',
+	});
+}
+
+function tagged(pattern: string): number[] {
+	const found = spawnSync('pgrep', ['-f', pattern], { encoding: 'utf8' }).stdout;
+	return found.split('\n').filter(Boolean).map(Number);
+}
+
+/** Waits for every process matching pattern to end; a process has no event another can wait on, so this polls */
+async function gone(pattern: string, withinSeconds: number, deadline = Date.now() + withinSeconds * 1000) {
+	if (tagged(pattern).length === 0) return;
+	assert.ok(Date.now() < deadline, `still running ${withinSeconds} s after the run ended: ${pattern}`);
+	await sleep(100);
+	await gone(pattern, withinSeconds, deadline);
+}
+
+function inScratch<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+	const dir = mkdtempSync(join(tmpdir(), 'copyous-contained-'));
+	return fn(dir).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+for (const ending of ['exited', 'the test runner killed', 'make killed']) {
+	test(`what a test run started ends with it: ${ending}`, { skip, timeout: 180_000 }, () =>
+		inScratch(async (dir) => {
+			const file = join(dir, 'escaping.test.ts');
+			writeFileSync(file, ESCAPING);
+			const tag = String(Math.floor(Math.random() * 1e9));
+			const sleeps = `^sleep 600\\.${tag}[12]$`;
+			const ready = createServer();
+			ready.listen(join(dir, 'ready'));
+			const started = once(ready, 'connection').then(([said]: Socket[]) => said!.destroy());
+			const run = testRun(file, { TAG: tag, READY: join(dir, 'ready'), HOLD: ending === 'exited' ? '0' : '600' });
+			const ended = once(run, 'exit');
+			try {
+				await Promise.race([
+					started,
+					ended.then(() => assert.fail('the test run ended before its stand-in started its processes')),
+				]);
+				assert.equal(tagged(sleeps).length, 2);
+
+				if (ending === 'make killed') process.kill(-run.pid!, 'SIGKILL');
+				if (ending === 'the test runner killed')
+					process.kill(tagged(`tsx/dist/cli.mjs --test ${file}$`)[0]!, 'SIGKILL');
+				await ended;
+
+				await gone(sleeps, 30);
+			} finally {
+				ready.close();
+				if (run.exitCode === null && run.signalCode === null) process.kill(-run.pid!, 'SIGKILL');
+			}
+		}),
+	);
+}
+
+test('a file a test run writes stops at the limit', { skip, timeout: 180_000 }, () =>
+	inScratch(async (dir) => {
+		const file = join(dir, 'writing.test.ts');
+		writeFileSync(file, WRITING);
+		const out = join(dir, 'out');
+		const limit = 16 * 1024 * 1024;
+
+		await once(testRun(file, { OUT: out }, `FILE_LIMIT=${limit}`), 'exit');
+
+		assert.equal(statSync(out).size, limit);
+	}),
+);
