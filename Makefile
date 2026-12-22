@@ -72,11 +72,13 @@ lint-fix:
 # however it ends and whatever session it moved to, and with no file it writes growing past FILE_LIMIT bytes.
 # The user's runtime directory is hidden from it, and the session bus with it: a service out here reads a process number
 # from in there as one of the host's, so systemd, handed a test's, would move or kill whatever process has it here.
+# It signs no commit: the ssh agent a git config may sign through is in that directory.
 # A runner that cannot have bubblewrap opts out by name, under the limit still: make test CONTAINED='$(LIMITED)'
 FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
 HIDDEN = $(patsubst %,--tmpfs %,$(wildcard /run/user/$(shell id -u))) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
-CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(HIDDEN)
+UNSIGNED = --setenv GIT_CONFIG_COUNT 1 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(HIDDEN) $(UNSIGNED)
 
 # The files `make test` runs, which a command line can narrow, and the environment cannot.
 TESTS = tests/*.test.ts tests/properties/*.test.ts

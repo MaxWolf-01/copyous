@@ -1,7 +1,7 @@
 /**
  * A test run `make test` starts is contained: every process it started is gone once it has ended, however it ended and
- * whatever session the process moved to, no file it writes grows past FILE_LIMIT, and it reaches neither the user's
- * runtime directory nor the session bus.
+ * whatever session the process moved to, no file it writes grows past FILE_LIMIT, it reaches neither the user's
+ * runtime directory nor the session bus, and it signs no commit.
  */
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
@@ -16,12 +16,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const ROOT = resolve(import.meta.dirname, '..');
 
 // Unset, so the inner run is a run of its own: its runner not this one's child, its make not this one's sub-make,
-// which would take this one's command line, an opt-out of containment included
+// which would take this one's command line, an opt-out of containment included, and its git config, which signs no commit
 const OWN_RUN = {
 	NODE_TEST_CONTEXT: undefined,
 	NODE_TEST_WORKER_ID: undefined,
 	MAKEFLAGS: undefined,
 	MAKELEVEL: undefined,
+	GIT_CONFIG_COUNT: undefined,
+	GIT_CONFIG_KEY_0: undefined,
+	GIT_CONFIG_VALUE_0: undefined,
 };
 
 const skip = spawnSync('bwrap', ['--version']).status === 0 ? false : 'bubblewrap is not installed';
@@ -64,6 +67,19 @@ test('reports what it reaches', () => {
 	const runtime = process.env['RUNTIME'];
 	const entries = existsSync(runtime) ? readdirSync(runtime) : [];
 	writeFileSync(process.env['OUT'], JSON.stringify({ entries, bus: process.env['DBUS_SESSION_BUS_ADDRESS'] }));
+});
+`;
+
+const COMMITTING = `
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+test('commits', () => {
+	execFileSync('git', ['init', '-q', process.env['REPO']]);
+	const git = (...args) => execFileSync('git', ['-C', process.env['REPO'], ...args], { encoding: 'utf8' });
+	git('commit', '-q', '--allow-empty', '-m', 'made in a run');
+	writeFileSync(process.env['OUT'], git('cat-file', 'commit', 'HEAD'));
 });
 `;
 
@@ -158,5 +174,26 @@ test("a test run reaches neither the user's runtime directory nor the session bu
 		}
 
 		assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), { entries: [], bus: 'unix:path=/dev/null' });
+	}),
+);
+
+test('a commit made in a test run succeeds unsigned under a git config that signs', { skip, timeout: 180_000 }, () =>
+	inScratch(async (dir) => {
+		const file = join(dir, 'committing.test.ts');
+		writeFileSync(file, COMMITTING);
+		const config = join(dir, 'gitconfig');
+		// Signs with a program that always fails, as one whose key is in an ssh agent does with the agent hidden
+		writeFileSync(
+			config,
+			'[user]\nname = a\nemail = a@example.com\n[commit]\ngpgsign = true\n[gpg]\nprogram = false\n',
+		);
+		const out = join(dir, 'out');
+
+		await once(testRun(file, { OUT: out, REPO: join(dir, 'repo'), GIT_CONFIG_GLOBAL: config }), 'exit');
+
+		assert.ok(existsSync(out), 'the commit failed');
+		const commit = readFileSync(out, 'utf8');
+		assert.match(commit, /made in a run/);
+		assert.doesNotMatch(commit, /^gpgsig/m);
 	}),
 );
