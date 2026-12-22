@@ -1,11 +1,12 @@
 /**
  * A test run `make test` starts is contained: every process it started is gone once it has ended, however it ended and
- * whatever session the process moved to, and no file it writes grows past FILE_LIMIT.
+ * whatever session the process moved to, no file it writes grows past FILE_LIMIT, and it reaches neither the user's
+ * runtime directory nor the session bus.
  */
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { type Socket, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -52,6 +53,17 @@ import { test } from 'node:test';
 
 test('writes past the limit', () => {
 	spawnSync('head', ['-c', '32M', '/dev/zero'], { stdio: ['ignore', openSync(process.env['OUT'], 'w'), 'ignore'] });
+});
+`;
+
+const REACHING = `
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+test('reports what it reaches', () => {
+	const runtime = process.env['RUNTIME'];
+	const entries = existsSync(runtime) ? readdirSync(runtime) : [];
+	writeFileSync(process.env['OUT'], JSON.stringify({ entries, bus: process.env['DBUS_SESSION_BUS_ADDRESS'] }));
 });
 `;
 
@@ -127,5 +139,24 @@ test('a file a test run writes stops at the limit', { skip, timeout: 180_000 }, 
 		await once(testRun(file, { OUT: out }, `FILE_LIMIT=${limit}`), 'exit');
 
 		assert.equal(statSync(out).size, limit);
+	}),
+);
+
+test("a test run reaches neither the user's runtime directory nor the session bus", { skip, timeout: 180_000 }, () =>
+	inScratch(async (dir) => {
+		const file = join(dir, 'reaching.test.ts');
+		writeFileSync(file, REACHING);
+		const out = join(dir, 'out');
+		const runtime = `/run/user/${process.getuid!()}`;
+		// This run's own directory is empty and its bus masked already, so the inner run is given one of each to hide
+		const planted = existsSync(runtime) ? mkdtempSync(join(runtime, 'copyous-contained-')) : null;
+		try {
+			const env = { OUT: out, RUNTIME: runtime, DBUS_SESSION_BUS_ADDRESS: `unix:path=${dir}/bus` };
+			await once(testRun(file, env), 'exit');
+		} finally {
+			if (planted) rmSync(planted, { recursive: true });
+		}
+
+		assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), { entries: [], bus: 'unix:path=/dev/null' });
 	}),
 );

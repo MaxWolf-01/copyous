@@ -70,10 +70,13 @@ lint-fix:
 
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends with it,
 # however it ends and whatever session it moved to, and with no file it writes growing past FILE_LIMIT bytes.
+# The user's runtime directory is hidden from it, and the session bus with it: a service out here reads a process number
+# from in there as one of the host's, so systemd, handed a test's, would move or kill whatever process has it here.
 # A runner that cannot have bubblewrap opts out by name, under the limit still: make test CONTAINED='$(LIMITED)'
 FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
-CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc
+HIDDEN = $(patsubst %,--tmpfs %,$(wildcard /run/user/$(shell id -u))) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(HIDDEN)
 
 # The files `make test` runs, which a command line can narrow, and the environment cannot.
 TESTS = tests/*.test.ts tests/properties/*.test.ts
