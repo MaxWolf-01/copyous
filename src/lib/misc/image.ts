@@ -33,6 +33,19 @@ export async function getImageSize(
 	});
 }
 
+// The loader holds the whole image before it scales it down, at 3 or 4 bytes a pixel, whatever the file's size
+const MAX_PIXELS = 100_000_000;
+
+/** Like getImageSize, for a file about to be decoded: rejects what would take the shell more than 400 MB */
+export async function getDecodableSize(
+	file: Gio.File,
+	cancellable: Gio.Cancellable | null,
+): Promise<readonly [number, number]> {
+	const [width, height] = await getImageSize(file, cancellable);
+	if (width * height > MAX_PIXELS) throw new Error(`Too large to show, ${width}×${height}: ${file.get_uri()}`);
+	return [width, height];
+}
+
 async function readPngSize(file: Gio.File, cancellable: Gio.Cancellable | null) {
 	const stream = await file.read_async(GLib.PRIORITY_DEFAULT, cancellable);
 	try {
