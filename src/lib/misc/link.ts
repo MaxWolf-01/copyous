@@ -92,9 +92,10 @@ export async function tryGetMetadata(
 		// Title
 		let title = meta['title'] ?? meta['og:title'] ?? meta['twitter:title'] ?? null;
 		if (title == null) {
-			const titleRegex = /<title>\s*(.*?)\s*<\/title>/s;
-			const titleMatch = text.match(titleRegex);
-			title = titleMatch ? titleMatch[1]! : null;
+			// No regex: on a title that is never closed, one backtracks for minutes, which freezes the shell
+			const start = text.indexOf('<title>');
+			const end = text.indexOf('</title>', start);
+			if (start >= 0 && end >= 0) title = text.slice(start + '<title>'.length, end);
 		}
 
 		// Description
@@ -134,7 +135,7 @@ export async function tryGetMetadata(
 function decodeHtml(html: string): string {
 	return html
 		.replace(/&amp;/g, '&') // Pre-check for `&amp;` to fix wrong encoding on many websites
-		.replace(/&([^;]+);/g, (_, s: string) => {
+		.replace(/&(\w+);/g, (_, s: string) => {
 			switch (s) {
 				case 'lt':
 					return '<';
