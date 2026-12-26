@@ -178,7 +178,12 @@ function decodeHtml(html: string): string {
 					return '';
 			}
 		})
-		.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(+n));
+		.replace(/&#(\d+);/g, (_, n: string) => {
+			const code = +n;
+			// No NUL, which ends a label's text, no half of a surrogate pair, nothing past Unicode's end
+			const isCharacter = code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+			return isCharacter ? String.fromCodePoint(code) : '';
+		});
 }
 
 export function getLinkImagePath(ext: Extension, url: string): Gio.File | null {
