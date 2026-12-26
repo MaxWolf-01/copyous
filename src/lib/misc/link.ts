@@ -8,12 +8,48 @@ import type CopyousExtension from '../../extension.js';
 import { UserAgent, getCachePath } from '../common/constants.js';
 import { LinkMetadata } from '../database/database.js';
 
-import OutputStreamSpliceFlags = Gio.OutputStreamSpliceFlags;
-
 Gio._promisify(Soup.Session.prototype, 'send_async');
-Gio._promisify(Gio.File.prototype, 'replace_async');
 Gio._promisify(Gio.File.prototype, 'replace_contents_async');
-Gio._promisify(Gio.OutputStream.prototype, 'splice_async');
+Gio._promisify(Gio.InputStream.prototype, 'read_bytes_async');
+
+// The server of a copied link chooses how much it sends, and the shell holds it
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_TEXT_CHARS = 1000;
+const TIMEOUT_SECONDS = 15;
+
+/** The first `max` bytes of a response, and whether that is all of it */
+async function readAtMost(
+	stream: Gio.InputStream,
+	max: number,
+	cancellable: Gio.Cancellable,
+): Promise<[data: Uint8Array, complete: boolean]> {
+	const chunks: Uint8Array[] = [];
+	let length = 0;
+	let complete = false;
+	try {
+		while (length <= max) {
+			// eslint-disable-next-line no-await-in-loop
+			const bytes = await stream.read_bytes_async(65536, GLib.PRIORITY_DEFAULT, cancellable);
+			if (bytes.get_size() === 0) {
+				complete = true;
+				break;
+			}
+			chunks.push(bytes.toArray());
+			length += bytes.get_size();
+		}
+	} finally {
+		stream.close(null);
+	}
+
+	const data = new Uint8Array(Math.min(length, max));
+	let offset = 0;
+	for (const chunk of chunks) {
+		data.set(chunk.subarray(0, max - offset), offset);
+		offset += chunk.length;
+	}
+	return [data, complete];
+}
 
 export async function tryGetMetadata(
 	ext: CopyousExtension,
@@ -28,7 +64,7 @@ export async function tryGetMetadata(
 		const uri = GLib.uri_parse(url, GLib.UriFlags.NONE);
 
 		// Create request
-		session = new Soup.Session({ user_agent: UserAgent, idle_timeout: 5 });
+		session = new Soup.Session({ user_agent: UserAgent, idle_timeout: 5, timeout: TIMEOUT_SECONDS });
 		const message = Soup.Message.new_from_uri('GET', uri);
 		// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Accept
 		message.request_headers.append('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
@@ -46,18 +82,14 @@ export async function tryGetMetadata(
 
 			// Write to cache
 			if (!imagePath.query_exists(cancellable)) {
-				const out = await imagePath.replace_async(
+				const [data, complete] = await readAtMost(response, MAX_IMAGE_BYTES, cancellable);
+				if (!complete) return empty;
+				await imagePath.replace_contents_async(
+					data,
 					null,
 					false,
 					Gio.FileCreateFlags.REPLACE_DESTINATION,
-					GLib.PRIORITY_DEFAULT,
-					null,
-				);
-				await out.splice_async(
-					response,
-					Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
-					GLib.PRIORITY_DEFAULT,
-					null,
+					cancellable,
 				);
 			}
 
@@ -67,17 +99,8 @@ export async function tryGetMetadata(
 		// Download page
 		if (!contentType || !Gio.content_type_is_a(contentType, 'text/html')) return empty;
 
-		const out = Gio.MemoryOutputStream.new_resizable();
-		await out.splice_async(
-			response,
-			OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
-			GLib.PRIORITY_DEFAULT,
-			cancellable,
-		);
-
-		const bytes = out.steal_as_bytes();
-		const data = bytes.get_data();
-		if (data == null) return empty;
+		// The metadata is in the page's head, so the start is enough
+		const [data] = await readAtMost(response, MAX_PAGE_BYTES, cancellable);
 
 		// Extract metadata
 		const text = new TextDecoder().decode(data);
@@ -119,8 +142,8 @@ export async function tryGetMetadata(
 		}
 
 		// Escape
-		title = title ? decodeHtml(title).trim() : null;
-		description = description ? decodeHtml(description).trim() : null;
+		title = title ? decodeHtml(title).trim().slice(0, MAX_TEXT_CHARS) : null;
+		description = description ? decodeHtml(description).trim().slice(0, MAX_TEXT_CHARS) : null;
 
 		return { title: title, description: description, image: image };
 	} catch (err) {
@@ -184,7 +207,7 @@ export async function tryGetLinkImage(
 		if (imagePath.query_exists(cancellable)) return imagePath;
 
 		// Otherwise download image
-		session = new Soup.Session({ user_agent: UserAgent, idle_timeout: 5 });
+		session = new Soup.Session({ user_agent: UserAgent, idle_timeout: 5, timeout: TIMEOUT_SECONDS });
 		const message = Soup.Message.new_from_uri('GET', uri);
 		// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Accept
 		message.request_headers.append(
@@ -193,15 +216,15 @@ export async function tryGetLinkImage(
 		);
 
 		// Send request
-		const response = await session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable);
+		const response = await session.send_async(message, GLib.PRIORITY_DEFAULT, cancellable);
 		if (response == null) return null;
-
-		const data = response.get_data();
-		if (data == null) return null;
 
 		// Check if the response is an image
 		const [contentType] = message.response_headers.get_content_type();
 		if (contentType == null || !contentType.startsWith('image/')) return null;
+
+		const [data, complete] = await readAtMost(response, MAX_IMAGE_BYTES, cancellable);
+		if (!complete) return null;
 
 		// Write to cache
 		await imagePath.replace_contents_async(data, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable);
