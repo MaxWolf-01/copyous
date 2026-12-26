@@ -177,7 +177,7 @@ msgstr ""
 #: src/lib/preferences/actions/actionDialog.ts:180
 #: src/lib/preferences/actions/actionDialog.ts:379
 #: src/lib/preferences/customization/items/linkItemCustomization.ts:45
-#: src/lib/ui/items/linkItem.ts:300
+#: src/lib/ui/items/linkItem.ts:301
 msgid "Link"
 msgstr ""
 
@@ -1774,11 +1774,11 @@ msgid_plural "%d files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/lib/ui/items/linkItem.ts:97
+#: src/lib/ui/items/linkItem.ts:98
 msgid "No Title"
 msgstr ""
 
-#: src/lib/ui/items/linkItem.ts:99
+#: src/lib/ui/items/linkItem.ts:100
 msgid "No Description"
 msgstr ""
 
