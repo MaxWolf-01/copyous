@@ -115,7 +115,6 @@ export async function tryGetMetadata(
 		// Title
 		let title = meta['title'] ?? meta['og:title'] ?? meta['twitter:title'] ?? null;
 		if (title == null) {
-			// No regex: on a title that is never closed, one backtracks for minutes, which freezes the shell
 			const start = text.indexOf('<title>');
 			const end = text.indexOf('</title>', start);
 			if (start >= 0 && end >= 0) title = text.slice(start + '<title>'.length, end);

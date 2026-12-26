@@ -305,8 +305,6 @@ export class LinkItem extends ClipboardItem {
 		this.linkItemSettings = this.ext.settings.get_child('link-item');
 
 		this.add_style_class_name('link-item');
-
-		// Laying out a link of 1 MB takes the shell seconds
 		const shownUrl = truncatePreview(this.entry.content.trim());
 		this._linkPreview = new LinkPreview(ext, shownUrl);
 		this._content.add_child(this._linkPreview);
