@@ -14,6 +14,7 @@ import { BackgroundSize, LinkItemSettings } from '../../common/settings.js';
 import { ClipboardEntry, LinkMetadata } from '../../database/database.js';
 import { tryGetLinkImage, tryGetMetadata } from '../../misc/link.js';
 import { ImagePreview } from '../components/contentPreview.js';
+import { truncatePreview } from '../components/label.js';
 import { ClipboardItem } from './clipboardItem.js';
 
 const SPACING = 3;
@@ -304,11 +305,11 @@ export class LinkItem extends ClipboardItem {
 		this.linkItemSettings = this.ext.settings.get_child('link-item');
 
 		this.add_style_class_name('link-item');
-
-		this._linkPreview = new LinkPreview(ext, this.entry.content.trim());
+		const shownUrl = truncatePreview(this.entry.content.trim());
+		this._linkPreview = new LinkPreview(ext, shownUrl);
 		this._content.add_child(this._linkPreview);
 
-		this._url = new St.Label({ style_class: 'link-url', text: this.entry.content.trim() });
+		this._url = new St.Label({ style_class: 'link-url', text: shownUrl });
 		this._url.clutter_text.line_wrap = true;
 		this._url.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 		this._content.add_child(this._url);

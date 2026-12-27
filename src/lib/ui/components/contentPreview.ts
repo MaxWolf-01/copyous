@@ -13,7 +13,7 @@ import { ActiveState } from '../../common/constants.js';
 import { enumParamSpec, flagsParamSpec, registerClass } from '../../common/gjs.js';
 import { Icon, loadIcon } from '../../common/icons.js';
 import { BackgroundSize, FilePreviewType } from '../../common/settings.js';
-import { getImageSize } from '../../misc/image.js';
+import { getDecodableSize } from '../../misc/image.js';
 import { CodeLabel, CodeLabelConstructorProps } from './codeLabel.js';
 
 export const FileType = {
@@ -339,7 +339,7 @@ export class ImagePreview extends ContentPreview {
 		this._imageBox.add_effect(this._effect);
 
 		this.connect('destroy', () => this._cancellable.cancel());
-		getImageSize(image, this._cancellable)
+		getDecodableSize(image, this._cancellable)
 			.then(([width, height]) => {
 				if (!this._imageBox) return;
 				this._ratio = height / width;
