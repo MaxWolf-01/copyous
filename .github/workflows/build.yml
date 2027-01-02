@@ -23,12 +23,14 @@ jobs:
       - name: Lint
         run: make lint
 
-      # Ubuntu's AppArmor refuses bubblewrap the user namespace it makes its PID namespace in
+      # Ubuntu's AppArmor refuses a program the user namespace bubblewrap makes its PID namespace in, and its profile
+      # for bubblewrap refuses it to a bubblewrap inside another, which tests/containedRun.test.ts starts
       - name: Install Bubblewrap
         run: |
           sudo apt update
           sudo apt install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apparmor_parser --remove /etc/apparmor.d/bwrap-userns-restrict
 
       - name: Test
         run: make test
