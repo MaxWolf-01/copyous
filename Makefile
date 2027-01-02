@@ -68,29 +68,44 @@ lint-fix:
 	pnpm exec eslint src tests --ext .ts --fix
 	pnpm exec prettier src tests resources/css --write
 
+# Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends with it,
+# however it ends and whatever session it moved to, and with no file it writes growing past FILE_LIMIT bytes.
+# The user's runtime directory is hidden from it, and the session bus with it: a service out here reads a process number
+# from in there as one of the host's, so systemd, handed a test's, would move or kill whatever process has it here.
+# It signs no commit: the ssh agent a git config may sign through is in that directory.
+# A runner that cannot have bubblewrap opts out by name, under the limit still: make test CONTAINED='$(LIMITED)'
+FILE_LIMIT ?= 2147483648
+LIMITED = prlimit --fsize=$(FILE_LIMIT)
+HIDDEN = $(patsubst %,--tmpfs %,$(wildcard /run/user/$(shell id -u))) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
+UNSIGNED = --setenv GIT_CONFIG_COUNT 1 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false
+CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(HIDDEN) $(UNSIGNED)
+
+# The files `make test` runs, which a command line can narrow, and the environment cannot.
+TESTS = tests/*.test.ts tests/properties/*.test.ts
+
 # tests/history.test.ts reads the compiled database module in dist/
 test: $(TSC)
 	pnpm exec tsc -p tests
-	pnpm exec tsx --test tests/*.test.ts tests/properties/*.test.ts
+	$(CONTAINED) pnpm exec tsx --test $(TESTS)
 
 shexli: $(DIST_ZIP)
 	uv run python -m shexli $< --format json | pnpm tsx ./scripts/shexli/transform-output.ts
 
 # Memory and latency of image previews, in a private headless shell (scripts/memtest/memtest.py --help)
 memtest: $(DIST_ZIP)
-	scripts/memtest/memtest.py --zip $<
+	$(CONTAINED) scripts/memtest/memtest.py --zip $<
 
 # Memory growth from copying and screen locks, in a private headless shell (scripts/leaktest/leaktest.py --help)
 leaktest: $(DIST_ZIP)
-	scripts/leaktest/leaktest.py --zip $<
+	$(CONTAINED) scripts/leaktest/leaktest.py --zip $<
 
 # Copyous through a screen lock, in a private headless shell (scripts/locktest/locktest.py --help)
 locktest: $(DIST_ZIP)
-	scripts/locktest/locktest.py --zip $<
+	$(CONTAINED) scripts/locktest/locktest.py --zip $<
 
 # Open and scroll latency, in a private headless shell (scripts/perftest/perftest.py --help)
 perftest: $(DIST_ZIP)
-	scripts/perftest/perftest.py --zip $<
+	$(CONTAINED) scripts/perftest/perftest.py --zip $<
 
 # Localization
 resources/po/main.pot: $(SRC)
